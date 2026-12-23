@@ -1,0 +1,1424 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>연구실 방비·출근 관리</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --line:#e3e6eb; --text:#1c2330; --sub:#6b7484; --accent:#2f6fed;
+    --ok:#1a8f55; --okbg:#e4f6ec; --late:#c9362b; --latebg:#fde9e7; --duty:#9a6200; --dutybg:#fdf1d6;
+    --exc:#5a4bc4; --excbg:#ecebfb; --off:#8a93a3; --offbg:#eef0f3; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+  header { background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  .bar { max-width:860px; margin:0 auto; padding:10px 14px; display:flex; gap:10px; align-items:center; }
+  .bar h1 { font-size:16px; margin:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mode { font-size:11px; color:var(--sub); border:1px solid var(--line); border-radius:99px; padding:1px 8px; }
+  main { max-width:860px; margin:0 auto; padding:14px 14px 90px; }
+  nav { position:fixed; bottom:0; left:0; right:0; background:var(--card); border-top:1px solid var(--line); z-index:5; }
+  nav div { max-width:860px; margin:0 auto; display:flex; }
+  nav button { flex:1; border:0; background:none; padding:12px 0 14px; font:inherit; font-size:13px; color:var(--sub); cursor:pointer; position:relative; }
+  nav button.on { color:var(--accent); font-weight:700; }
+  nav .dot { position:absolute; top:8px; margin-left:2px; min-width:16px; height:16px; border-radius:8px; background:var(--late); color:#fff; font-size:10px; line-height:16px; padding:0 4px; font-weight:700; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  .card h2 small { font-weight:400; color:var(--sub); margin-left:6px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .grow { flex:1; }
+  .sub { color:var(--sub); font-size:13px; }
+  .big { font-size:26px; font-weight:700; letter-spacing:-.5px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .stat b { display:block; font-size:17px; }
+  button.btn, .btn { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 12px; font:inherit; font-size:14px; cursor:pointer; color:var(--text); }
+  .btn.pri { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .btn.sm { padding:3px 9px; font-size:12px; }
+  .btn.huge { width:100%; padding:16px; font-size:18px; border-radius:12px; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  input, select, textarea { font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:7px 9px; background:#fff; color:var(--text); max-width:100%; }
+  textarea { width:100%; min-height:90px; }
+  label.f { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--sub); }
+  .chip { display:inline-block; border-radius:99px; padding:2px 10px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .ok { color:var(--ok); background:var(--okbg); } .late, .miss { color:var(--late); background:var(--latebg); }
+  .duty { color:var(--duty); background:var(--dutybg); } .exc { color:var(--exc); background:var(--excbg); }
+  .off, .wait, .paid { color:var(--off); background:var(--offbg); }
+  ul.list { list-style:none; margin:0; padding:0; }
+  ul.list li { display:flex; gap:8px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
+  ul.list li:first-child { border-top:0; }
+  .alert { border-left:4px solid var(--late); background:var(--latebg); border-radius:8px; padding:8px 12px; margin-bottom:6px; font-size:14px; }
+  .alert.warn { border-color:var(--duty); background:var(--dutybg); }
+  .alert.info { border-color:var(--accent); background:#e8f0fe; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { border-top:1px solid var(--line); padding:6px 6px; text-align:center; white-space:nowrap; }
+  th { color:var(--sub); font-weight:600; border-top:0; }
+  td:first-child, th:first-child { text-align:left; position:sticky; left:0; background:var(--card); }
+  td.num, th.num { text-align:right; }
+  td .chip { padding:1px 7px; }
+  td.cell { cursor:default; }
+  .empty { color:var(--sub); text-align:center; padding:18px 0; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; margin-top:10px; }
+  .cal-h { text-align:center; font-size:12px; color:var(--sub); padding:2px 0; }
+  .cal-d { min-height:62px; border:1px solid var(--line); border-radius:6px; padding:3px; font-size:10.5px; line-height:1.3; overflow:hidden; }
+  .cal-d.out { opacity:.4; } .cal-d.today { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+  .cal-n { font-size:12px; font-weight:600; } .cal-n.red { color:var(--late); }
+  .ev { display:block; border-radius:4px; padding:0 3px; margin-top:2px; word-break:keep-all; overflow-wrap:anywhere; }
+  ul.list .ev { display:inline-block; font-size:12px; padding:1px 6px; }
+  .ev-hol { color:var(--late); background:var(--latebg); } .ev-meet { color:#0b5cad; background:#e3f0fd; }
+  .ev-duty { color:var(--duty); background:var(--dutybg); } .ev-exc { color:var(--exc); background:var(--excbg); } .ev-off { color:var(--off); background:var(--offbg); }
+  nav button { white-space:nowrap; }
+  #toast { position:fixed; left:50%; bottom:76px; transform:translateX(-50%); background:#1c2330; color:#fff; padding:10px 16px; border-radius:10px; font-size:14px; opacity:0; pointer-events:none; transition:opacity .2s; max-width:90vw; z-index:9; }
+  #toast.on { opacity:1; }
+  @media (max-width:520px) { .stat b { font-size:15px; } .big { font-size:22px; } }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <h1>연구실 방비·출근 관리</h1>
+  <span class="mode" id="mode"></span>
+  <select id="me" aria-label="내 이름"></select>
+</div></header>
+<main id="main"><div class="empty">불러오는 중…</div></main>
+<nav><div id="nav"></div></nav>
+<div id="toast"></div>
+
+<script>window.__API = 'https://script.google.com/macros/s/AKfycbyGq7NeQ-a72nWnQtA0C4hYUVkB-00WtdC983m94nchv68VVg4RFzEjGPFYX0km5NWN/exec';</script>
+<script>
+/* 연구실 방비·출근 관리 규칙 엔진.
+   브라우저(독립 웹앱)와 Google Apps Script(시트 연동)에서 같은 코드를 그대로 쓴다.
+   시간은 호출하는 쪽이 ctx = {date:'YYYY-MM-DD', time:'HH:MM', actorId} 로 넘긴다. */
+var Core = (function () {
+  'use strict';
+
+  var EXC = { vacation: '휴가', sick: '병가', trip: '출장', notice: '사전통보' };
+  var NUM = ['seq', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee', 'radius', 'meetDay'];
+  var EDITABLE = ['startTime', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee',
+    'labLat', 'labLng', 'radius', 'startMonth', 'startDate', 'holidays', 'meetDay', 'meetStart'];
+
+  function initState(today) {
+    return {
+      settings: {
+        seq: 0, startTime: '10:00', dues: 10000,
+        stepMin: 10, stepFee: 1000, capMin: 60, capFee: 10000,
+        labLat: '', labLng: '', radius: 200,
+        startMonth: today.slice(0, 7), startDate: today, holidays: '',
+        meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: ''
+      },
+      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: []
+    };
+  }
+
+  function fail(msg) { throw new Error(msg); }
+  function nid(st, p) { st.settings.seq = (+st.settings.seq || 0) + 1; return p + st.settings.seq; }
+  function toMin(t) { var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]); }
+  function member(st, id) { for (var i = 0; i < st.members.length; i++) if (st.members[i].id === id) return st.members[i]; return null; }
+  function isAdmin(st, id) {
+    var any = st.members.some(function (m) { return m.admin && m.active; });
+    if (!any) return true; // 총무가 아직 없으면 누구나 초기 설정 가능
+    var m = member(st, id);
+    return !!(m && m.admin && m.active);
+  }
+  function needAdmin(st, ctx) { if (!isAdmin(st, ctx.actorId)) fail('총무만 할 수 있는 작업입니다.'); }
+
+  /* 지각 분과 지각비. 10:01~10:10 → 1,000원 … 10:51~11:00 → 6,000원, 11:01부터 10,000원 고정 */
+  function lateInfo(s, time) {
+    var late = toMin(time) - toMin(s.startTime);
+    if (late <= 0) return { lateMin: 0, fee: 0 };
+    var fee = late > +s.capMin ? +s.capFee : Math.ceil(late / +s.stepMin) * +s.stepFee;
+    return { lateMin: late, fee: fee };
+  }
+
+  /* 한국 관공서 공휴일 중 평일에 오는 날 (대체공휴일 포함). 2027년은 우주항공청 2027년 월력요항 기준.
+     매년 6월 말쯤 다음 해 월력요항이 발표되면 여기에 추가한다. */
+  var KR_HOLIDAYS = {
+    '2026-12-25': '성탄절',
+    '2027-01-01': '신정', '2027-02-08': '설날 연휴', '2027-02-09': '대체공휴일(설날)',
+    '2027-03-01': '삼일절', '2027-05-03': '대체공휴일(노동절)', '2027-05-05': '어린이날',
+    '2027-05-13': '부처님오신날', '2027-07-19': '대체공휴일(제헌절)', '2027-08-16': '대체공휴일(광복절)',
+    '2027-09-14': '추석 연휴', '2027-09-15': '추석', '2027-09-16': '추석 연휴',
+    '2027-10-04': '대체공휴일(개천절)', '2027-10-11': '대체공휴일(한글날)', '2027-12-27': '대체공휴일(성탄절)'
+  };
+  var KR_HOLIDAYS_UNTIL = '2027';
+  function holidays(st) {
+    return Object.keys(KR_HOLIDAYS).concat(String(st.settings.holidays || '').split(/[\s,]+/).filter(Boolean));
+  }
+  function isWorkday(st, date) {
+    var dow = new Date(date + 'T00:00:00Z').getUTCDay();
+    if (dow === 0 || dow === 6) return false;
+    return holidays(st).indexOf(date) < 0;
+  }
+
+  function findExc(st, memberId, date) {
+    for (var i = 0; i < st.exceptions.length; i++) {
+      var e = st.exceptions[i];
+      if (e.memberId === memberId && e.date === date) return e;
+    }
+    return null;
+  }
+  function findAtt(st, memberId, date) {
+    for (var i = 0; i < st.attendance.length; i++) {
+      var a = st.attendance[i];
+      if (a.memberId === memberId && a.date === date) return a;
+    }
+    return null;
+  }
+  function pendingDuty(st, memberId) {
+    for (var i = 0; i < st.duties.length; i++) {
+      var d = st.duties[i];
+      if (d.memberId === memberId && !d.done) return d;
+    }
+    return null;
+  }
+
+  function nextMonth(ym) {
+    var y = +ym.slice(0, 4), m = +ym.slice(5, 7) + 1;
+    if (m > 12) { m = 1; y++; }
+    return y + '-' + (m < 10 ? '0' : '') + m;
+  }
+  /* 이 구성원이 방비를 내야 하는 달 목록 (upto 포함) */
+  function duesMonths(st, m, upto) {
+    var from = st.settings.startMonth;
+    if (m.joined && m.joined > from) from = m.joined;
+    var out = [];
+    for (var ym = from; ym <= upto && out.length < 600; ym = nextMonth(ym)) out.push(ym);
+    return out;
+  }
+  function duesPaid(st, memberId, month) {
+    return st.dues.some(function (d) { return d.memberId === memberId && d.month === month; });
+  }
+  function unpaidDues(st, m, upto) {
+    return duesMonths(st, m, upto).filter(function (ym) { return !duesPaid(st, m.id, ym); });
+  }
+  function unpaidFees(st, memberId) {
+    return st.attendance.filter(function (a) {
+      return a.result === 'fee' && !a.paid && (!memberId || a.memberId === memberId);
+    });
+  }
+
+  function distance(lat1, lng1, lat2, lng2) {
+    var R = 6371000, r = Math.PI / 180;
+    var dLat = (lat2 - lat1) * r, dLng = (lng2 - lng1) * r;
+    var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+
+  function addDays(date, n) {
+    var d = new Date(date + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+  function mondayOf(date) {
+    var dow = new Date(date + 'T00:00:00Z').getUTCDay();
+    return addDays(date, dow === 0 ? -6 : 1 - dow);
+  }
+  /* 당번 예상 주(그 주 월요일 날짜). 한 주에 한 명: 지각한 다음 주부터 비어 있는 첫 주 */
+  function nextDutyWeek(st, lateDate) {
+    var taken = {};
+    st.duties.forEach(function (d) { if (d.week) taken[d.week] = true; });
+    var w = addDays(mondayOf(lateDate), 7);
+    while (taken[w]) w = addDays(w, 7);
+    return w;
+  }
+
+  /* ---- 랩미팅: 매주 1회, 순서대로 2명씩 발표. 쉬는 주는 건너뛰고 순서가 한 주씩 밀린다 ---- */
+  function listOf(s) { return String(s || '').split(/[\s,]+/).filter(Boolean); }
+  function meetOrder(st) {
+    var act = st.members.filter(function (m) { return m.active && !m.remote; }).map(function (m) { return m.id; });
+    var ord = listOf(st.settings.meetOrder).filter(function (id) { return act.indexOf(id) >= 0; });
+    act.forEach(function (id) { if (ord.indexOf(id) < 0) ord.push(id); });
+    return ord;
+  }
+  function meetMoves(st) {
+    var o = {};
+    listOf(st.settings.meetMoves).forEach(function (p) { var a = p.split('='); if (a[1]) o[a[0]] = a[1]; });
+    return o;
+  }
+  /* 그 주의 랩미팅 날짜. 날짜를 따로 바꿨으면 그 날, 아니면 기본 요일.
+     기본 요일이 휴일이면 그 주의 휴일이 아닌 마지막 평일. 평일이 하나도 없으면 '' */
+  function meetDate(st, week) {
+    var moved = meetMoves(st)[week];
+    if (moved) return moved;
+    var d = addDays(week, (+st.settings.meetDay || 5) - 1);
+    if (isWorkday(st, d)) return d;
+    for (var i = 4; i >= 0; i--) { d = addDays(week, i); if (isWorkday(st, d)) return d; }
+    return '';
+  }
+  /* 시작 주부터 upto 주(월요일 날짜)까지의 랩미팅 목록 */
+  function meetings(st, upto) {
+    var ord = meetOrder(st), skips = listOf(st.settings.meetSkips), moves = meetMoves(st), out = [], idx = 0;
+    var w = mondayOf(st.settings.meetStart || st.settings.startDate);
+    for (var n = 0; w <= upto && n < 520; n++, w = addDays(w, 7)) {
+      var date = meetDate(st, w);
+      var m = { week: w, date: date, skipped: skips.indexOf(w) >= 0, moved: !!moves[w], presenters: [] };
+      if (!m.skipped && date && ord.length) {
+        m.presenters.push(ord[idx % ord.length]);
+        if (ord.length > 1) m.presenters.push(ord[(idx + 1) % ord.length]);
+        idx += 2;
+      }
+      out.push(m);
+    }
+    return out;
+  }
+
+  /* 출근 기록 1건 생성. 지각이면 당번이 비어 있을 때는 당번, 이미 있으면 지각비 */
+  function makeAttendance(st, memberId, date, time, manual) {
+    var rec = {
+      id: nid(st, 'a'), memberId: memberId, date: date, time: time,
+      lateMin: 0, fee: 0, result: 'ontime', paid: false, manual: !!manual, dutyId: '', paidTx: ''
+    };
+    if (!isWorkday(st, date)) {
+      rec.result = 'offday';
+    } else if (findExc(st, memberId, date)) {
+      rec.result = 'excused';
+    } else {
+      var li = lateInfo(st.settings, time);
+      rec.lateMin = li.lateMin;
+      if (li.lateMin > 0) {
+        if (!pendingDuty(st, memberId)) {
+          var d = { id: nid(st, 'd'), memberId: memberId, date: date, done: false, doneDate: '', week: nextDutyWeek(st, date) };
+          st.duties.push(d);
+          rec.result = 'duty';
+          rec.dutyId = d.id;
+        } else {
+          rec.result = 'fee';
+          rec.fee = li.fee;
+        }
+      }
+    }
+    st.attendance.push(rec);
+    return rec;
+  }
+  function dropDutyOf(st, rec) {
+    if (!rec.dutyId) return;
+    st.duties = st.duties.filter(function (d) { return d.id !== rec.dutyId || d.done; });
+    rec.dutyId = '';
+  }
+  function removeAttendance(st, rec) {
+    dropDutyOf(st, rec);
+    st.attendance = st.attendance.filter(function (a) { return a.id !== rec.id; });
+  }
+
+  /* ---- 거래내역 자동 분류 ---- */
+  function unlinkTx(st, txId) {
+    st.dues = st.dues.filter(function (d) { return d.txId !== txId; });
+    st.attendance.forEach(function (a) { if (a.paidTx === txId) { a.paid = false; a.paidTx = ''; } });
+  }
+  function matchFees(st, t) {
+    var list = unpaidFees(st, t.memberId).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var hit = null, i;
+    for (i = 0; i < list.length; i++) if (list[i].fee === t.amount) { hit = [list[i]]; break; }
+    if (!hit) {
+      var sum = list.reduce(function (s, a) { return s + a.fee; }, 0);
+      if (list.length && sum === t.amount) hit = list;
+    }
+    if (!hit) return false;
+    hit.forEach(function (a) { a.paid = true; a.paidTx = t.id; });
+    return true;
+  }
+  function autoMatch(st, t) {
+    if (t.amount < 0) { t.cat = 'expense'; return; }
+    var text = (t.desc || '') + ' ' + (t.memo || '');
+    var m = null;
+    st.members.forEach(function (x) { if (!m && x.name && text.indexOf(x.name) >= 0) m = x; });
+    if (!m) return;
+    t.memberId = m.id;
+    var dues = +st.settings.dues;
+    var months = unpaidDues(st, m, t.datetime.slice(0, 7));
+    if (t.amount === dues && months.length) {
+      st.dues.push({ memberId: m.id, month: months[0], txId: t.id });
+      t.cat = 'dues'; t.month = months[0];
+      return;
+    }
+    if (matchFees(st, t)) { t.cat = 'late'; return; }
+    var n = t.amount / dues;
+    if (n > 1 && n === Math.floor(n) && n <= months.length) {
+      for (var i = 0; i < n; i++) st.dues.push({ memberId: m.id, month: months[i], txId: t.id });
+      t.cat = 'dues'; t.month = months[0] + '~' + months[n - 1];
+    }
+  }
+
+  var H = {
+    addMember: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var name = String(a.name || '').trim();
+      if (!name) fail('이름을 입력하세요.');
+      if (st.members.some(function (m) { return m.name === name; })) fail('같은 이름의 구성원이 이미 있습니다.');
+      st.members.push({
+        id: nid(st, 'm'), name: name,
+        admin: st.members.length === 0 ? true : !!a.admin,
+        active: true, joined: ctx.date.slice(0, 7), remote: false
+      });
+    },
+    updateMember: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var m = member(st, a.id) || fail('구성원을 찾을 수 없습니다.');
+      var name = String(a.name || '').trim();
+      if (!name) fail('이름을 입력하세요.');
+      m.name = name; m.admin = !!a.admin; m.active = !!a.active; m.remote = !!a.remote;
+      if (a.joined) m.joined = a.joined;
+      if (!st.members.some(function (x) { return x.admin && x.active; })) fail('총무는 최소 한 명 있어야 합니다.');
+    },
+    /* 구성원과 그 사람의 기록(출근·사유·당번·방비 납부·입금 확인)을 함께 지운다. 거래내역 행은 남기고 연결만 끊는다 */
+    deleteMember: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      member(st, a.id) || fail('구성원을 찾을 수 없습니다.');
+      var rest = st.members.filter(function (m) { return m.id !== a.id; });
+      if (rest.length && !rest.some(function (m) { return m.admin && m.active; }))
+        fail('총무는 최소 한 명 있어야 합니다. 다른 사람을 먼저 총무로 지정하세요.');
+      var not = function (x) { return x.memberId !== a.id; };
+      st.members = rest;
+      st.attendance = st.attendance.filter(not);
+      st.exceptions = st.exceptions.filter(not);
+      st.duties = st.duties.filter(not);
+      st.dues = st.dues.filter(not);
+      st.deposits = st.deposits.filter(not);
+      st.tx.forEach(function (t) {
+        if (t.memberId !== a.id) return;
+        t.memberId = '';
+        if (t.cat === 'dues' || t.cat === 'late') { t.cat = ''; t.month = ''; }
+      });
+    },
+    meetSkip: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.week || '')) fail('주를 찾을 수 없습니다.');
+      var week = mondayOf(a.week), list = listOf(st.settings.meetSkips).filter(function (w) { return w !== week; });
+      if (a.skip) list.push(week);
+      st.settings.meetSkips = list.sort().join(',');
+    },
+    meetMove: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.week || '')) fail('주를 찾을 수 없습니다.');
+      var week = mondayOf(a.week), moves = meetMoves(st);
+      if (a.date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date) || mondayOf(a.date) !== week) fail('같은 주 안의 날짜만 고를 수 있습니다. 다른 주로 옮기려면 그 주를 쉬는 주로 지정하세요.');
+        moves[week] = a.date;
+      } else delete moves[week];
+      st.settings.meetMoves = Object.keys(moves).sort().map(function (w) { return w + '=' + moves[w]; }).join(',');
+    },
+    meetOrder: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      st.settings.meetOrder = (a.order || []).filter(function (id) { return member(st, id); }).join(',');
+    },
+    saveSettings: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var v = a.values || {};
+      EDITABLE.forEach(function (k) {
+        if (!(k in v)) return;
+        var val = v[k];
+        if (NUM.indexOf(k) >= 0) {
+          val = +val;
+          if (!(val > 0)) fail('숫자 설정값은 0보다 커야 합니다.');
+        }
+        st.settings[k] = val;
+      });
+      if (!/^\d{2}:\d{2}$/.test(st.settings.startTime)) fail('출근 시간 형식이 올바르지 않습니다.');
+      if (!(+st.settings.meetDay >= 1 && +st.settings.meetDay <= 5)) fail('랩미팅 요일은 월~금 중에서 고르세요.');
+    },
+    checkIn: function (st, a, ctx) {
+      var m = member(st, a.memberId);
+      if (!m || !m.active) fail('먼저 본인 이름을 선택하세요.');
+      if (a.memberId !== ctx.actorId) fail('본인만 출근 체크할 수 있습니다.');
+      if (m.remote) fail('출근 체크 대상이 아닙니다. (방비만 관리하는 구성원)');
+      var old = findAtt(st, m.id, ctx.date);
+      if (old) fail('오늘은 이미 ' + old.time + '에 출근 체크했습니다.');
+      var s = st.settings;
+      if (s.labLat !== '' && s.labLng !== '') {
+        if (a.lat == null || a.lng == null) fail('위치 정보가 필요합니다. 위치 권한을 허용해 주세요.');
+        var d = Math.round(distance(+s.labLat, +s.labLng, +a.lat, +a.lng));
+        if (d > +s.radius) fail('연구실에서 약 ' + d + 'm 떨어져 있습니다. (허용 반경 ' + s.radius + 'm)');
+      }
+      makeAttendance(st, m.id, ctx.date, ctx.time, false);
+    },
+    manualAttendance: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var m = member(st, a.memberId) || fail('구성원을 선택하세요.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date || '')) fail('날짜를 입력하세요.');
+      if (!/^\d{2}:\d{2}$/.test(a.time || '')) fail('시간을 입력하세요.');
+      if (a.date > ctx.date) fail('미래 날짜는 입력할 수 없습니다.');
+      var old = findAtt(st, m.id, a.date);
+      if (old) removeAttendance(st, old);
+      makeAttendance(st, m.id, a.date, a.time, true);
+    },
+    deleteAttendance: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var rec = null;
+      st.attendance.forEach(function (x) { if (x.id === a.id) rec = x; });
+      if (rec) removeAttendance(st, rec);
+    },
+    addException: function (st, a, ctx) {
+      var m = member(st, a.memberId) || fail('구성원을 선택하세요.');
+      if (!EXC[a.reason]) fail('사유를 선택하세요.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date || '')) fail('날짜를 입력하세요.');
+      if (!isAdmin(st, ctx.actorId)) {
+        if (a.memberId !== ctx.actorId) fail('본인 것만 등록할 수 있습니다.');
+        // 사전통보는 전날 자정까지만 본인이 등록할 수 있다 (당일부터는 총무)
+        if (a.reason === 'notice' && a.date <= ctx.date)
+          fail('사전통보는 전날 자정까지만 직접 등록할 수 있습니다. 당일 이후에는 총무에게 요청하세요.');
+        if (a.date < ctx.date || (a.date === ctx.date && ctx.time > st.settings.startTime))
+          fail('출근 시간이 지난 날짜는 총무에게 요청하세요.');
+      }
+      if (findExc(st, m.id, a.date)) fail('해당 날짜에 이미 등록된 사유가 있습니다.');
+      st.exceptions.push({ id: nid(st, 'e'), memberId: m.id, date: a.date, type: a.reason, note: String(a.note || '') });
+      var rec = findAtt(st, m.id, a.date);
+      if (rec && (rec.result === 'fee' || rec.result === 'duty')) {
+        dropDutyOf(st, rec);
+        rec.result = 'excused'; rec.fee = 0; rec.paid = false; rec.paidTx = '';
+      }
+    },
+    deleteException: function (st, a, ctx) {
+      var e = null;
+      st.exceptions.forEach(function (x) { if (x.id === a.id) e = x; });
+      if (!e) return;
+      if (!isAdmin(st, ctx.actorId) && !(e.memberId === ctx.actorId && e.date > ctx.date))
+        fail('지난 사유는 총무만 삭제할 수 있습니다.');
+      st.exceptions = st.exceptions.filter(function (x) { return x.id !== a.id; });
+    },
+    /* 앱을 쓰기 전의 기록을 한 번에 넣는다. 한 줄에 하나씩:
+       지각 2026-12-22 이름 2000   (이미 낸 지각비: 당번으로 바뀌지 않고 정산 완료로 기록)
+       방비 2026-12 이름           (그 달 방비 납부)
+       당번 이름                   (대기 당번, 적힌 순서대로 한 주씩) */
+    bulkHistory: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var s = st.settings, n = { late: 0, dues: 0, duty: 0 };
+      function byName(name, ln) {
+        var f = st.members.filter(function (m) { return m.name === name; })[0];
+        return f || fail(ln + '번째 줄: "' + name + '" 구성원이 없습니다.');
+      }
+      String(a.text || '').split(/\r?\n/).forEach(function (raw, i) {
+        var p = raw.trim().split(/\s+/), ln = i + 1;
+        if (!p[0]) return;
+        if (p[0] === '지각') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(p[1] || '')) fail(ln + '번째 줄: 날짜는 2026-12-22 형식으로 적으세요.');
+          if (p[1] > ctx.date) fail(ln + '번째 줄: 미래 날짜입니다.');
+          var m = byName(p[2], ln), fee = +String(p[3] || '').replace(/[^\d]/g, '');
+          if (!fee || fee % s.stepFee || fee > s.capFee) fail(ln + '번째 줄: 금액이 지각비 규칙과 맞지 않습니다.');
+          var min = fee >= s.capFee ? s.capMin + 1 : fee / s.stepFee * s.stepMin;
+          var t = s.startTime.split(':'), tot = (+t[0]) * 60 + (+t[1]) + min;
+          var old = findAtt(st, m.id, p[1]);
+          if (old) removeAttendance(st, old);
+          st.attendance.push({
+            id: nid(st, 'a'), memberId: m.id, date: p[1], time: ('0' + Math.floor(tot / 60)).slice(-2) + ':' + ('0' + tot % 60).slice(-2),
+            lateMin: min, fee: fee, result: 'fee', paid: true, manual: true, dutyId: '', paidTx: ''
+          });
+          n.late++;
+        } else if (p[0] === '방비') {
+          if (!/^\d{4}-\d{2}$/.test(p[1] || '')) fail(ln + '번째 줄: 달은 2026-12 형식으로 적으세요.');
+          var m2 = byName(p[2], ln);
+          if (!duesPaid(st, m2.id, p[1])) { st.dues.push({ memberId: m2.id, month: p[1], txId: '' }); n.dues++; }
+        } else if (p[0] === '당번') {
+          var m3 = byName(p[1], ln);
+          if (pendingDuty(st, m3.id)) fail(ln + '번째 줄: ' + m3.name + ' 님은 이미 대기 중인 당번이 있습니다.');
+          st.duties.push({ id: nid(st, 'd'), memberId: m3.id, date: ctx.date, done: false, doneDate: '', week: nextDutyWeek(st, addDays(ctx.date, -7)), manual: true });
+          n.duty++;
+        } else fail(ln + '번째 줄: 지각·방비·당번 중 하나로 시작해야 합니다.');
+      });
+      if (!n.late && !n.dues && !n.duty) fail('넣을 내용이 없습니다.');
+    },
+    /* 앱을 쓰기 전부터 남아 있던 당번 등을 총무가 직접 등록 */
+    addDuty: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var m = member(st, a.memberId) || fail('구성원을 선택하세요.');
+      if (pendingDuty(st, m.id)) fail(m.name + ' 님은 이미 대기 중인 당번이 있습니다. 당번은 한 번에 하나만 가질 수 있습니다.');
+      var week;
+      if (a.week) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(a.week)) fail('날짜 형식이 올바르지 않습니다.');
+        week = mondayOf(a.week);
+        var taken = null;
+        st.duties.forEach(function (d) { if (d.week === week) taken = d; });
+        if (taken) fail('그 주에는 이미 ' + ((member(st, taken.memberId) || {}).name || '다른 사람') + ' 님 당번이 있습니다. 다른 주를 고르거나 날짜를 비워 두세요.');
+      } else {
+        week = nextDutyWeek(st, addDays(ctx.date, -7)); // 이번 주부터 비어 있는 첫 주
+      }
+      st.duties.push({ id: nid(st, 'd'), memberId: m.id, date: ctx.date, done: false, doneDate: '', week: week, manual: true });
+    },
+    deleteDuty: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      st.duties = st.duties.filter(function (d) { return d.id !== a.id; });
+      st.attendance.forEach(function (x) { if (x.dutyId === a.id) x.dutyId = ''; });
+    },
+    dutyDone: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      st.duties.forEach(function (d) { if (d.id === a.id) { d.done = true; d.doneDate = ctx.date; } });
+    },
+    setFeePaid: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      st.attendance.forEach(function (x) {
+        if (x.id === a.id && x.result === 'fee') { x.paid = !!a.paid; if (!x.paid) x.paidTx = ''; }
+      });
+    },
+    setDues: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      member(st, a.memberId) || fail('구성원을 찾을 수 없습니다.');
+      var has = duesPaid(st, a.memberId, a.month);
+      if (a.paid && !has) st.dues.push({ memberId: a.memberId, month: a.month, txId: '' });
+      if (!a.paid && has) st.dues = st.dues.filter(function (d) { return !(d.memberId === a.memberId && d.month === a.month); });
+    },
+    /* 캡처 대조 결과를 한 번에 납부 처리. 처리한 입금은 기록해 두어 같은 캡처를 다시 올려도 중복 반영되지 않게 한다 */
+    settle: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      (a.dues || []).forEach(function (d) {
+        if (member(st, d.memberId) && !duesPaid(st, d.memberId, d.month)) st.dues.push({ memberId: d.memberId, month: d.month, txId: '' });
+      });
+      var ids = a.fees || [];
+      st.attendance.forEach(function (x) { if (x.result === 'fee' && ids.indexOf(x.id) >= 0) x.paid = true; });
+      (a.deposits || []).forEach(function (d) {
+        if (!d.key || st.deposits.some(function (x) { return x.key === d.key; })) return;
+        st.deposits.push({ key: String(d.key), memberId: String(d.memberId || ''), amount: +d.amount || 0, date: String(d.date || ''), settledOn: ctx.date });
+      });
+    },
+    importTx: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var rows = (a.rows || []).slice().sort(function (x, y) { return x.datetime < y.datetime ? -1 : x.datetime > y.datetime ? 1 : 0; });
+      var seen = {};
+      st.tx.forEach(function (t) { seen[t.key] = true; });
+      var added = 0;
+      rows.forEach(function (r) {
+        var amount = +r.amount, balance = +r.balance;
+        if (!r.datetime || !amount) return;
+        var key = r.datetime + '|' + amount + '|' + balance;
+        if (seen[key]) return;
+        seen[key] = true;
+        var t = {
+          id: nid(st, 't'), datetime: r.datetime, amount: amount, balance: balance,
+          kind: String(r.kind || ''), desc: String(r.desc || ''), memo: String(r.memo || ''),
+          cat: '', memberId: '', month: '', key: key
+        };
+        autoMatch(st, t);
+        st.tx.push(t);
+        added++;
+      });
+      st.tx.sort(function (x, y) { return x.datetime < y.datetime ? -1 : x.datetime > y.datetime ? 1 : 0; });
+      st.lastImport = added;
+    },
+    setTxCat: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var t = null;
+      st.tx.forEach(function (x) { if (x.id === a.id) t = x; });
+      if (!t) fail('거래를 찾을 수 없습니다.');
+      unlinkTx(st, t.id);
+      t.cat = a.cat || ''; t.memberId = a.memberId || ''; t.month = '';
+      if (t.cat === 'dues') {
+        var m = member(st, t.memberId) || fail('납부자를 먼저 선택하세요.');
+        var txMonth = t.datetime.slice(0, 7);
+        var month = a.month || unpaidDues(st, m, txMonth)[0] || txMonth;
+        if (!duesPaid(st, m.id, month)) st.dues.push({ memberId: m.id, month: month, txId: t.id });
+        t.month = month;
+      } else if (t.cat === 'late' && t.memberId) {
+        matchFees(st, t);
+      }
+    }
+  };
+
+  function apply(st, action, ctx) {
+    var h = H[action.type];
+    if (!h) fail('알 수 없는 동작: ' + action.type);
+    delete st.lastImport;
+    st.deposits = st.deposits || [];
+    var def = initState(ctx.date).settings; // 예전에 저장된 데이터에 없는 새 설정은 기본값으로 채운다
+    Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
+    h(st, action, ctx);
+    return st;
+  }
+
+  return {
+    EXC: EXC, NUM: NUM, addDays: addDays, mondayOf: mondayOf, meetings: meetings, meetOrder: meetOrder, KR_HOLIDAYS: KR_HOLIDAYS, KR_HOLIDAYS_UNTIL: KR_HOLIDAYS_UNTIL, initState: initState, apply: apply,
+    lateInfo: lateInfo, isWorkday: isWorkday, isAdmin: isAdmin,
+    pendingDuty: pendingDuty, duesMonths: duesMonths, duesPaid: duesPaid,
+    unpaidDues: unpaidDues, unpaidFees: unpaidFees, nextMonth: nextMonth, distance: distance
+  };
+})();
+
+</script>
+<script>
+(function () {
+  'use strict';
+  var IS_GAS = typeof google !== 'undefined' && google.script && google.script.run;
+  var API = window.__API || '';            // 화면을 구글 밖(GitHub Pages 등)에 올렸을 때 데이터 서버(Apps Script) 주소
+  var LOCAL = !IS_GAS && !API;             // 서버 없이 이 브라우저에만 저장하는 초안 모드
+  var KEY = '';                            // 접근 코드: 주소의 ?k= 로 받아 이 브라우저에 기억한다
+  try {
+    var qk = new URLSearchParams(location.search).get('k');
+    if (qk) localStorage.setItem('labmgr.key', qk);
+    KEY = qk || localStorage.getItem('labmgr.key') || '';
+  } catch (e) {}
+  if (window.__BOOT && window.__BOOT.k) KEY = window.__BOOT.k;
+  function linkFor(id) {
+    var base = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
+    return base + '?me=' + id + (!LOCAL && KEY ? '&k=' + encodeURIComponent(KEY) : '');
+  }
+  var LS = 'labmgr.state.v1';
+  var S = null, me = '', tab = 'home', viewMonth = '', busy = false;
+  try { me = localStorage.getItem('labmgr.me') || ''; } catch (e) {}
+
+  var $ = function (s) { return document.querySelector(s); };
+  var p2 = function (n) { return String(n).padStart(2, '0'); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var won = function (n) { return Number(n || 0).toLocaleString('ko-KR') + '원'; };
+  var DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  function nowCtx() {
+    var d = new Date();
+    return { date: d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()), time: p2(d.getHours()) + ':' + p2(d.getMinutes()) };
+  }
+  function dayLabel(date) { return (+date.slice(5, 7)) + '/' + (+date.slice(8, 10)) + ' (' + DOW[new Date(date + 'T00:00:00Z').getUTCDay()] + ')'; }
+  function md(date) { return (+date.slice(5, 7)) + '/' + (+date.slice(8, 10)); }
+  function weekLabel(week) { return week ? md(week) + '(월)~' + md(Core.addDays(week, 4)) + '(금) 주' : '주 미정'; }
+  function dutyWhy(d) { return d.manual ? '수동 등록' : dayLabel(d.date) + ' 지각'; }
+  /* 브라우저 기본 confirm 창은 일부 환경(내장 브라우저 등)에서 뜨지 않아 화면 안 확인 상자를 쓴다 */
+  function ask(msg, yes) {
+    var o = document.createElement('div');
+    o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+    o.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><div style="white-space:pre-wrap;line-height:1.5">' + esc(msg) + '</div>' +
+      '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" id="ask-no">취소</button><button class="btn pri" id="ask-yes">확인</button></div></div>';
+    document.body.appendChild(o);
+    o.querySelector('#ask-no').onclick = function () { o.remove(); };
+    o.querySelector('#ask-yes').onclick = function () { o.remove(); yes(); };
+  }
+  function toast(msg) { var t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.remove('on'); }, 3200); }
+
+  /* ---- 데이터 계층: 시트 연동(Apps Script) 또는 이 기기 저장(localStorage) ---- */
+  function gas(fn, arg) {
+    return new Promise(function (res, rej) {
+      var r = google.script.run
+        .withSuccessHandler(function (s) { res(JSON.parse(s)); })
+        .withFailureHandler(function (e) { rej(new Error(String((e && e.message) || e).replace(/^Error:\s*/, ''))); });
+      if (arg === undefined) r[fn](); else r[fn](arg);
+    });
+  }
+  function remote(p) {
+    return p.then(function (r) { return r.json(); }, function () { throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.'); })
+      .then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || '서버 오류'); return j.state; });
+  }
+  var Api = IS_GAS ? {
+    load: function () { return gas('apiLoad'); },
+    act: function (a) { return gas('apiAct', JSON.stringify(a)); }
+  } : API ? {
+    // 쿠키 없이 호출하므로 브라우저의 구글 로그인 상태와 무관하게 동작한다
+    load: function () { return remote(fetch(API + '?api=load&k=' + encodeURIComponent(KEY), { credentials: 'omit' })); },
+    act: function (a) {
+      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: KEY, action: a }) }));
+    }
+  } : {
+    load: function () {
+      var raw = localStorage.getItem(LS);
+      return Promise.resolve(raw ? JSON.parse(raw) : Core.initState(nowCtx().date));
+    },
+    act: function (a) {
+      try {
+        var st = JSON.parse(JSON.stringify(S)), c = nowCtx();
+        c.actorId = a.actorId;
+        Core.apply(st, a, c);
+        localStorage.setItem(LS, JSON.stringify(st));
+        return Promise.resolve(st);
+      } catch (e) { return Promise.reject(e); }
+    }
+  };
+  function act(action, okMsg) {
+    if (busy) return Promise.resolve(false);
+    busy = true;
+    action.actorId = me;
+    return Api.act(action).then(function (st) {
+      busy = false; S = st; render();
+      if (okMsg) toast(okMsg);
+      return true;
+    }, function (e) { busy = false; toast(e.message || String(e)); return false; });
+  }
+
+  /* ---- 조회 헬퍼 ---- */
+  function mem(id) { return S.members.filter(function (m) { return m.id === id; })[0] || null; }
+  function actives() { return S.members.filter(function (m) { return m.active; }); }
+  function attendees() { return actives().filter(function (m) { return !m.remote; }); } // 출근 체크 대상
+  function admin() { return Core.isAdmin(S, me); }
+  function nameOf(id) { var m = mem(id); return m ? m.name : '(삭제됨)'; }
+  function status(m, date) {
+    var c = nowCtx();
+    var r = S.attendance.filter(function (a) { return a.memberId === m.id && a.date === date; })[0];
+    var ex = S.exceptions.filter(function (e) { return e.memberId === m.id && e.date === date; })[0];
+    var exName = ex ? Core.EXC[ex.type] : '면제';
+    if (r) {
+      if (r.result === 'ontime') return { cls: 'ok', short: r.time, text: '정시 ' + r.time };
+      if (r.result === 'duty') return { cls: 'duty', short: r.time + ' 당번', text: '지각 ' + r.time + ' → 당번' + (function () { var d = S.duties.filter(function (x) { return x.id === r.dutyId; })[0]; return d && d.week ? ' (' + weekLabel(d.week) + ')' : ''; })() };
+      if (r.result === 'fee') return { cls: r.paid ? 'paid' : 'late', short: r.time + ' ' + (r.fee / 1000) + '천', text: '지각 ' + r.time + ' · ' + won(r.fee) + (r.paid ? ' (정산 완료)' : ' (미정산)') };
+      if (r.result === 'excused') return { cls: 'exc', short: exName, text: exName + ' · ' + r.time + ' 출근' };
+      return { cls: 'off', short: r.time, text: '휴일 출근 ' + r.time };
+    }
+    if (ex) return { cls: 'exc', short: exName, text: exName + (ex.note ? ' · ' + ex.note : '') };
+    if (!Core.isWorkday(S, date)) return { cls: 'off', short: '-', text: Core.KR_HOLIDAYS[date] || '휴일' };
+    if (date < S.settings.startDate || date > c.date) return { cls: 'off', short: '', text: '-' };
+    if (date < c.date || c.time > S.settings.startTime) return { cls: 'miss', short: '미체크', text: '미체크' };
+    return { cls: 'wait', short: '', text: '출근 전' };
+  }
+  function balance() { return S.tx.length ? S.tx[S.tx.length - 1].balance : null; }
+  function allUnpaidDues() {
+    var cur = nowCtx().date.slice(0, 7), out = [];
+    actives().forEach(function (m) { Core.unpaidDues(S, m, cur).forEach(function (ym) { out.push({ m: m, month: ym }); }); });
+    return out;
+  }
+  function myAlerts() {
+    var out = [], m = mem(me), c = nowCtx();
+    if (m) {
+      var months = Core.unpaidDues(S, m, c.date.slice(0, 7));
+      if (months.length) out.push({ cls: '', text: '방비 미납: ' + months.map(function (x) { return (+x.slice(5)) + '월'; }).join(', ') + ' (' + won(months.length * S.settings.dues) + ')' });
+      var fees = Core.unpaidFees(S, m.id);
+      if (fees.length) out.push({ cls: '', text: '미정산 지각비 ' + fees.length + '건: ' + won(fees.reduce(function (s, a) { return s + a.fee; }, 0)) + ' — 당일 정산이 원칙입니다.' });
+      var d = Core.pendingDuty(S, m.id);
+      if (d) out.push({ cls: 'warn', text: '당번 예정: ' + weekLabel(d.week) + ' (' + dutyWhy(d) + '). 수행 전에 또 지각하면 지각비가 부과됩니다.' });
+    }
+    if (admin() && S.members.length) {
+      var un = S.tx.filter(function (t) { return t.amount > 0 && !t.cat; }).length;
+      if (un) out.push({ cls: 'info', text: '[총무] 미분류 입금 ' + un + '건 — 장부 탭에서 분류하세요.' });
+      var miss = attendees().filter(function (x) { return status(x, c.date).cls === 'miss'; }).length;
+      if (miss) out.push({ cls: 'info', text: '[총무] 오늘 미체크 ' + miss + '명' });
+    }
+    return out;
+  }
+  function memberOptions(sel, onlyMe) {
+    return actives().filter(function (m) { return !onlyMe || m.id === me; })
+      .map(function (m) { return '<option value="' + m.id + '"' + (m.id === sel ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('');
+  }
+
+  /* ---- 화면 ---- */
+  function render() {
+    if (!S) return;
+    if (me && !mem(me)) me = '';
+    $('#mode').textContent = LOCAL ? '이 기기에 저장' : '구글 시트 연동';
+    $('#me').innerHTML = '<option value="">내 이름 선택</option>' + memberOptions(me);
+    var alerts = myAlerts().length;
+    var tabs = [['home', '오늘'], ['att', '출근기록'], ['cal', '일정'], ['dues', '방비·정산'], ['ledger', '장부'], ['set', '설정']];
+    $('#nav').innerHTML = tabs.map(function (t) {
+      return '<button data-a="tab" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] +
+        (t[0] === 'home' && alerts ? '<span class="dot">' + alerts + '</span>' : '') + '</button>';
+    }).join('');
+    $('#main').innerHTML = ({ home: vHome, att: vAtt, cal: vCal, dues: vDues, ledger: vLedger, set: vSet })[tab]();
+  }
+
+  function vHome() {
+    var c = nowCtx(), h = '';
+    if (!S.members.length) {
+      return '<div class="card"><h2>시작하기</h2><p class="sub">아직 구성원이 없습니다. 설정 탭에서 구성원을 추가하세요. 처음 추가한 사람이 총무가 됩니다.</p>' +
+        '<div class="row"><button class="btn pri" data-a="tab" data-t="set">구성원 추가하러 가기</button>' +
+        (!LOCAL ? '' : '<button class="btn" data-a="seed">예시 데이터로 둘러보기</button>') + '</div></div>';
+    }
+    var m = mem(me);
+    h += '<div class="card"><div class="row"><div class="grow"><div class="sub">' + c.date + ' ' + DOW[new Date(c.date + 'T00:00:00Z').getUTCDay()] + '요일 · 출근 기준 ' + esc(S.settings.startTime) + '</div><div class="big">' + c.time + '</div></div>';
+    if (m && !m.remote) h += '<span class="chip ' + status(m, c.date).cls + '">' + esc(status(m, c.date).text) + '</span>';
+    h += '</div><div style="margin-top:12px">';
+    var mine = m && S.attendance.filter(function (a) { return a.memberId === me && a.date === c.date; })[0];
+    if (!m) h += '<div class="sub">오른쪽 위에서 내 이름을 선택하면 출근 체크를 할 수 있습니다.</div>';
+    else if (m.remote) h += '<div class="sub">출근 체크 대상이 아닙니다. 방비만 관리됩니다.</div>';
+    else if (mine) h += '<button class="btn huge" disabled>출근 체크 완료 · ' + mine.time + '</button>';
+    else if (!Core.isWorkday(S, c.date)) h += '<div class="sub">오늘은 출근 체크 대상일이 아닙니다.</div>';
+    else h += '<button class="btn pri huge" data-a="checkin">출근 체크</button>';
+    h += '</div></div>';
+
+    h += myAlerts().map(function (a) { return '<div class="alert ' + a.cls + '">' + esc(a.text) + '</div>'; }).join('');
+
+    var bal = balance(), ud = allUnpaidDues(), uf = Core.unpaidFees(S);
+    h += '<div class="stats" style="margin-top:12px">' +
+      '<div class="stat"><span class="sub">방비 잔액</span><b>' + (bal == null ? '내역 없음' : won(bal)) + '</b></div>' +
+      '<div class="stat"><span class="sub">방비 미납</span><b>' + ud.length + '건</b></div>' +
+      '<div class="stat"><span class="sub">미정산 지각비</span><b>' + won(uf.reduce(function (s, a) { return s + a.fee; }, 0)) + '</b></div></div>';
+
+    h += '<div class="card"><h2>오늘 출근 현황</h2><ul class="list">' + attendees().map(function (x) {
+      var s = status(x, c.date);
+      return '<li><span class="grow">' + esc(x.name) + (x.admin ? ' <span class="sub">총무</span>' : '') + '</span><span class="chip ' + s.cls + '">' + esc(s.text) + '</span></li>';
+    }).join('') + '</ul></div>';
+
+    var nextMeet = meetList(Core.mondayOf(c.date), 8).filter(function (m) { return !m.skipped && m.date && m.date >= c.date; })[0];
+    if (nextMeet) h += '<div class="card"><h2>다음 랩미팅</h2><div class="row"><span class="grow"><b>' + dayLabel(nextMeet.date) + '</b> · 발표 ' + esc(names(nextMeet.presenters)) + '</span><button class="btn sm" data-a="tab" data-t="cal">순서 보기</button></div></div>';
+
+    var pend = S.duties.filter(function (d) { return !d.done; }).sort(function (a, b) { return (a.week || '9') < (b.week || '9') ? -1 : 1; });
+    h += '<div class="card"><h2>당번 일정<small>' + pend.length + '명 대기</small></h2>' + (pend.length ? '<ul class="list">' + pend.map(function (d) {
+      return '<li><span class="grow"><b>' + weekLabel(d.week) + '</b> · ' + esc(nameOf(d.memberId)) + ' <span class="sub">' + dutyWhy(d) + '</span></span>' +
+        (admin() ? '<button class="btn sm" data-a="dutyDone" data-id="' + d.id + '">수행 완료</button>' : '<span class="chip duty">대기</span>') + '</li>';
+    }).join('') + '</ul>' : '<div class="empty">대기 중인 당번이 없습니다.</div>') + '</div>';
+    return h;
+  }
+
+  function vAtt() {
+    var c = nowCtx();
+    if (!viewMonth) viewMonth = c.date.slice(0, 7);
+    var ms = attendees(), y = +viewMonth.slice(0, 4), mo = +viewMonth.slice(5, 7);
+    var last = new Date(Date.UTC(y, mo, 0)).getUTCDate(), dates = [];
+    for (var d = 1; d <= last; d++) {
+      var date = viewMonth + '-' + p2(d);
+      if (date > c.date) break;
+      var has = S.attendance.some(function (a) { return a.date === date; });
+      if (has || (Core.isWorkday(S, date) && date >= S.settings.startDate)) dates.push(date);
+    }
+    var h = '<div class="card"><div class="row"><button class="btn sm" data-a="month" data-d="-1">◀</button><h2 style="margin:0" class="grow">' + y + '년 ' + mo + '월 출근기록</h2><button class="btn sm" data-a="month" data-d="1">▶</button></div>';
+    if (!dates.length || !ms.length) h += '<div class="empty">표시할 기록이 없습니다.</div>';
+    else {
+      h += '<div class="scroll" style="margin-top:10px"><table><tr><th>날짜</th>' + ms.map(function (m) { return '<th>' + esc(m.name) + '</th>'; }).join('') + '</tr>';
+      dates.slice().reverse().forEach(function (date) {
+        h += '<tr><td>' + dayLabel(date) + '</td>' + ms.map(function (m) {
+          var s = status(m, date);
+          return '<td class="cell" title="' + esc(s.text) + '">' + (s.short ? '<span class="chip ' + s.cls + '">' + esc(s.short) + '</span>' : '') + '</td>';
+        }).join('') + '</tr>';
+      });
+      h += '<tr><th>지각비 합계</th>' + ms.map(function (m) {
+        var sum = S.attendance.filter(function (a) { return a.memberId === m.id && a.result === 'fee' && a.date.slice(0, 7) === viewMonth; }).reduce(function (s, a) { return s + a.fee; }, 0);
+        return '<th>' + (sum ? won(sum) : '-') + '</th>';
+      }).join('') + '</tr></table></div>';
+      h += '<div class="sub" style="margin-top:8px"><span class="chip ok">정시</span> <span class="chip duty">당번 대체</span> <span class="chip late">지각비 미정산</span> <span class="chip paid">지각비 정산</span> <span class="chip exc">사유</span> <span class="chip miss">미체크</span></div>';
+    }
+    h += '</div>';
+
+    h += '<div class="card"><h2>휴가·병가·출장·사전통보 등록</h2>';
+    if (!me) h += '<div class="sub">내 이름을 먼저 선택하세요.</div>';
+    else h += '<div class="row"><label class="f">구성원<select id="ex-m">' + memberOptions(me, !admin()) + '</select></label>' +
+      '<label class="f">날짜<input type="date" id="ex-d" value="' + c.date + '"></label>' +
+      '<label class="f">사유<select id="ex-t">' + Object.keys(Core.EXC).map(function (k) { return '<option value="' + k + '">' + Core.EXC[k] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f grow">메모<input id="ex-n" placeholder="선택 사항" style="width:100%"></label>' +
+      '<button class="btn pri" data-a="addExc" style="align-self:flex-end">등록</button></div>' +
+      '<div class="sub" style="margin-top:6px">사전통보는 전날 자정까지, 휴가·병가·출장은 당일 출근 시간 전까지 본인이 등록할 수 있습니다. 그 이후와 지난 날짜는 총무가 등록합니다.</div>';
+    var exs = S.exceptions.filter(function (e) { return e.date.slice(0, 7) === viewMonth; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    if (exs.length) h += '<ul class="list" style="margin-top:8px">' + exs.map(function (e) {
+      var can = admin() || (e.memberId === me && e.date > c.date);
+      return '<li><span class="grow">' + dayLabel(e.date) + ' · ' + esc(nameOf(e.memberId)) + ' <span class="chip exc">' + Core.EXC[e.type] + '</span> <span class="sub">' + esc(e.note) + '</span></span>' +
+        (can ? '<button class="btn sm" data-a="delExc" data-id="' + e.id + '">삭제</button>' : '') + '</li>';
+    }).join('') + '</ul>';
+    h += '</div>';
+
+    if (admin() && ms.length) h += '<div class="card"><h2>출근 시간 직접 입력<small>총무</small></h2><div class="row">' +
+      '<label class="f">구성원<select id="ma-m">' + memberOptions('') + '</select></label>' +
+      '<label class="f">날짜<input type="date" id="ma-d" value="' + c.date + '" max="' + c.date + '"></label>' +
+      '<label class="f">출근 시간<input type="time" id="ma-t" value="' + esc(S.settings.startTime) + '"></label>' +
+      '<button class="btn" data-a="manual" style="align-self:flex-end">저장</button></div>' +
+      '<div class="sub" style="margin-top:6px">체크를 놓쳤거나 위치 확인이 안 된 경우에 씁니다. 같은 날 기록이 있으면 덮어씁니다.</div></div>';
+    return h;
+  }
+
+  /* ---- 일정: 캘린더 + 랩미팅 순서 ---- */
+  function names(ids) { return ids.map(nameOf).join(', '); }
+  function meetList(fromWeek, count) {
+    return Core.meetings(S, Core.addDays(fromWeek, 7 * (count - 1))).filter(function (m) { return m.week >= fromWeek; });
+  }
+  function vCal() {
+    var c = nowCtx();
+    if (!viewMonth) viewMonth = c.date.slice(0, 7);
+    var y = +viewMonth.slice(0, 4), mo = +viewMonth.slice(5, 7);
+    var first = viewMonth + '-01', lastDay = viewMonth + '-' + p2(new Date(Date.UTC(y, mo, 0)).getUTCDate());
+    var gridStart = Core.mondayOf(first), lastWeek = Core.mondayOf(lastDay);
+    var meetBy = {}, dutyBy = {};
+    Core.meetings(S, lastWeek).forEach(function (m) { if (m.week >= gridStart) meetBy[m.date || Core.addDays(m.week, 4)] = m; });
+    S.duties.forEach(function (d) { if (d.week) dutyBy[d.week] = d; });
+    var h = '<div class="card"><div class="row"><button class="btn sm" data-a="month" data-d="-1">◀</button><h2 style="margin:0" class="grow">' + y + '년 ' + mo + '월</h2><button class="btn sm" data-a="month" data-d="1">▶</button></div>';
+    h += '<div class="cal">' + ['월', '화', '수', '목', '금', '토', '일'].map(function (d) { return '<div class="cal-h">' + d + '</div>'; }).join('');
+    var agenda = [];
+    for (var date = gridStart; date <= Core.addDays(lastWeek, 6); date = Core.addDays(date, 1)) {
+      var inMonth = date.slice(0, 7) === viewMonth, work = Core.isWorkday(S, date), items = [], hol = Core.KR_HOLIDAYS[date];
+      if (hol) items.push('<span class="ev ev-hol">' + esc(hol) + '</span>');
+      var m = meetBy[date];
+      if (m) items.push(m.skipped ? '<span class="ev ev-off">랩미팅 쉼</span>' : m.date ? '<span class="ev ev-meet">랩미팅 ' + esc(names(m.presenters)) + '</span>' : '');
+      var du = dutyBy[date];
+      if (du) items.push('<span class="ev ev-duty">당번(주) ' + esc(nameOf(du.memberId)) + (du.done ? ' ✓' : '') + '</span>');
+      S.exceptions.forEach(function (e) { if (e.date === date) items.push('<span class="ev ev-exc">' + esc(nameOf(e.memberId)) + ' ' + Core.EXC[e.type] + '</span>'); });
+      h += '<div class="cal-d' + (inMonth ? '' : ' out') + (date === c.date ? ' today' : '') + '"><div class="cal-n' + (work ? '' : ' red') + '">' + (+date.slice(8)) + '</div>' + items.join('') + '</div>';
+      if (inMonth && items.length) agenda.push('<li><span style="min-width:74px">' + dayLabel(date) + '</span><span class="grow">' + items.join(' ') + '</span></li>');
+    }
+    h += '</div>';
+    h += agenda.length ? '<ul class="list" style="margin-top:10px">' + agenda.join('') + '</ul>' : '<div class="empty">이 달에 표시할 일정이 없습니다.</div>';
+    h += '</div>';
+
+    var curWeek = Core.mondayOf(c.date), list = meetList(curWeek, 10);
+    h += '<div class="card"><h2>랩미팅 예상 순서<small>매주 2명</small></h2>';
+    if (!actives().length) h += '<div class="empty">구성원을 먼저 추가하세요.</div>';
+    else h += '<ul class="list">' + list.map(function (m) {
+      var label = m.skipped ? '<span class="chip off">쉼</span> <span class="sub">' + weekLabel(m.week) + '</span>'
+        : !m.date ? '<span class="chip off">휴일</span> <span class="sub">' + weekLabel(m.week) + ' · 평일 없음</span>'
+        : '<b>' + dayLabel(m.date) + '</b>' + (m.moved ? ' <span class="chip exc">날짜 변경</span>' : '') + ' · ' + esc(names(m.presenters));
+      var ctl = '';
+      if (admin() && (m.date || m.skipped)) {
+        ctl = m.skipped ? '<button class="btn sm" data-a="meetSkip" data-week="' + m.week + '">쉼 취소</button>'
+          : '<input type="date" data-c="meetMove" data-week="' + m.week + '" value="' + m.date + '" min="' + m.week + '" max="' + Core.addDays(m.week, 6) + '" style="padding:2px 4px;font-size:12px;width:128px" title="이 주의 미팅 날짜 변경">' +
+            (m.moved ? '<button class="btn sm" data-a="meetMove" data-week="' + m.week + '">기본 날짜로</button>' : '') +
+            '<button class="btn sm" data-a="meetSkip" data-week="' + m.week + '" data-skip="1">이 주 쉬기</button>';
+      }
+      return '<li style="flex-wrap:wrap"><span class="grow">' + label + '</span>' + ctl + '</li>';
+    }).join('') + '</ul>' +
+      '<div class="sub" style="margin-top:8px">기본 요일이 휴일이면 그 주의 마지막 평일로 잡힙니다. 쉬는 주로 지정하면 그 주 발표자부터 모두 한 주씩 뒤로 밀립니다. 발표 순서와 기본 요일은 설정 탭에서 바꿉니다.</div>';
+    h += '</div>';
+    return h;
+  }
+
+  function vDues() {
+    var c = nowCtx(), cur = c.date.slice(0, 7), ms = actives(), months = [];
+    for (var ym = S.settings.startMonth; ym <= cur && months.length < 600; ym = Core.nextMonth(ym)) months.push(ym);
+    months = months.slice(-6);
+    var h = '<div class="card"><h2>방비 납부 현황<small>월 ' + won(S.settings.dues) + '</small></h2>';
+    if (!ms.length) h += '<div class="empty">구성원이 없습니다.</div>';
+    else {
+      h += '<div class="scroll"><table><tr><th>이름</th>' + months.map(function (x) { return '<th>' + (+x.slice(5)) + '월</th>'; }).join('') + '</tr>';
+      ms.forEach(function (m) {
+        var due = Core.duesMonths(S, m, cur);
+        h += '<tr><td>' + esc(m.name) + '</td>' + months.map(function (x) {
+          if (due.indexOf(x) < 0) return '<td><span class="sub">-</span></td>';
+          var paid = Core.duesPaid(S, m.id, x);
+          var chip = '<span class="chip ' + (paid ? 'ok' : 'late') + '">' + (paid ? '납부' : '미납') + '</span>';
+          return '<td>' + (admin() ? '<button class="btn sm" style="border:0;padding:0;background:none" data-a="dues" data-m="' + m.id + '" data-month="' + x + '" data-paid="' + (paid ? '' : '1') + '" title="눌러서 변경">' + chip + '</button>' : chip) + '</td>';
+        }).join('') + '</tr>';
+      });
+      h += '</table></div>' + (admin() ? '<div class="sub" style="margin-top:6px">총무는 칸을 눌러 납부 여부를 직접 바꿀 수 있습니다. 거래내역을 올리면 자동으로 채워집니다.</div>' : '');
+    }
+    h += '</div>';
+
+    var fees = Core.unpaidFees(S).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    h += '<div class="card"><h2>미정산 지각비<small>' + won(fees.reduce(function (s, a) { return s + a.fee; }, 0)) + '</small></h2>' + (fees.length ? '<ul class="list">' + fees.map(function (a) {
+      return '<li><span class="grow">' + esc(nameOf(a.memberId)) + ' <span class="sub">' + dayLabel(a.date) + ' ' + a.time + ' (' + a.lateMin + '분 지각)</span></span><b>' + won(a.fee) + '</b>' +
+        (admin() ? '<button class="btn sm" data-a="feePaid" data-id="' + a.id + '">정산 완료</button>' : '') + '</li>';
+    }).join('') + '</ul>' : '<div class="empty">미정산 지각비가 없습니다.</div>') + '</div>';
+
+    var duties = S.duties.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 20);
+    h += '<div class="card"><h2>당번 내역</h2>' + (duties.length ? '<ul class="list">' + duties.map(function (d) {
+      return '<li><span class="grow">' + esc(nameOf(d.memberId)) + ' <span class="sub">' + dutyWhy(d) + ' · 예정 ' + weekLabel(d.week) + '</span></span>' +
+        (d.done ? '<span class="chip off">' + dayLabel(d.doneDate) + ' 수행</span>' : admin() ? '<button class="btn sm" data-a="dutyDone" data-id="' + d.id + '">수행 완료</button>' : '<span class="chip duty">대기</span>') +
+        (admin() ? '<button class="btn sm" style="color:var(--late)" data-a="delDuty" data-id="' + d.id + '">삭제</button>' : '') + '</li>';
+    }).join('') + '</ul>' : '<div class="empty">당번 내역이 없습니다.</div>');
+    if (admin() && attendees().length) h += '<div class="row" style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px">' +
+      '<label class="f">구성원<select id="du-m">' + attendees().map(function (m) { return '<option value="' + m.id + '">' + esc(m.name) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">당번 주 (그 주의 아무 날짜, 비우면 빈 주 자동)<input type="date" id="du-w"></label>' +
+      '<button class="btn" data-a="addDuty" style="align-self:flex-end">당번 직접 추가</button></div>' +
+      '<div class="sub" style="margin-top:6px">기존에 남아 있던 당번을 넣을 때 씁니다. 한 사람당 대기 당번은 하나, 한 주에 한 명입니다.</div>';
+    h += '</div>';
+    return h;
+  }
+
+  var CATS = { '': '미분류', dues: '방비', late: '지각비', other: '기타 수입', expense: '지출' };
+  function vLedger() {
+    var bal = balance(), h = '';
+    h += '<div class="card"><div class="sub">방비 통장 잔액' + (S.tx.length ? ' · ' + S.tx[S.tx.length - 1].datetime.slice(0, 10) + ' 기준' : '') + '</div><div class="big">' + (bal == null ? '거래내역 없음' : won(bal)) + '</div></div>';
+
+    h += '<div class="card"><h2>거래내역 캡처로 미납 확인</h2>' +
+      '<div class="row"><input type="file" id="cap-file" accept="image/*"><span class="sub">또는 캡처한 뒤 이 화면에서 Ctrl+V</span></div>' +
+      '<div class="sub" style="margin-top:6px">카카오뱅크 거래내역 화면을 캡처해 올리면, 입금자 이름과 금액을 읽어 미납 방비·미정산 지각비와 대조합니다. 이미지는 이 기기 안에서만 처리됩니다.</div>' +
+      capHtml() + '</div>';
+
+    if (admin()) h += '<div class="card"><h2>거래내역 파일 올리기 (잔액·월별 결산용)<small>총무</small></h2>' +
+      '<div class="row"><input type="file" id="tx-file" accept=".xlsx,.xls,.csv"></div>' +
+      '<details style="margin-top:8px"><summary class="sub">파일이 안 열리면 엑셀에서 표를 복사해 붙여넣기</summary>' +
+      '<textarea id="tx-paste" placeholder="머리글 행(거래일시, 구분, 거래금액, 거래 후 잔액, 거래구분, 내용, 메모)을 포함해 붙여넣으세요"></textarea>' +
+      '<button class="btn" data-a="paste" style="margin-top:6px">붙여넣은 내용 가져오기</button></details>' +
+      '<div class="sub" style="margin-top:6px">이미 들어온 거래는 건너뜁니다. 입금자 이름이 구성원 이름과 같으면 방비·지각비로 자동 분류됩니다.</div></div>';
+
+    var by = {};
+    S.tx.forEach(function (t) {
+      var ym = t.datetime.slice(0, 7), r = by[ym] || (by[ym] = { dues: 0, late: 0, other: 0, expense: 0, end: 0 });
+      if (t.amount < 0) r.expense += -t.amount;
+      else r[t.cat === 'dues' || t.cat === 'late' ? t.cat : 'other'] += t.amount;
+      r.end = t.balance;
+    });
+    var yms = Object.keys(by).sort().reverse();
+    h += '<div class="card"><h2>월별 결산</h2>' + (yms.length ? '<div class="scroll"><table><tr><th>월</th><th class="num">방비</th><th class="num">지각비</th><th class="num">기타 수입</th><th class="num">지출</th><th class="num">월말 잔액</th></tr>' + yms.map(function (ym) {
+      var r = by[ym];
+      return '<tr><td>' + ym + '</td><td class="num">' + won(r.dues) + '</td><td class="num">' + won(r.late) + '</td><td class="num">' + won(r.other) + '</td><td class="num">' + won(r.expense) + '</td><td class="num"><b>' + won(r.end) + '</b></td></tr>';
+    }).join('') + '</table></div>' : '<div class="empty">거래내역을 올리면 월별 결산이 만들어집니다.</div>') + '</div>';
+
+    var list = S.tx.slice().reverse().slice(0, 150);
+    h += '<div class="card"><h2>거래내역<small>최근 ' + list.length + '건</small></h2>' + (list.length ? '<div class="scroll"><table><tr><th>일시</th><th>내용</th><th class="num">금액</th><th>분류</th><th>구성원</th></tr>' + list.map(function (t) {
+      var cat, who;
+      if (admin()) {
+        cat = '<select data-c="txcat" data-id="' + t.id + '" data-f="cat">' + Object.keys(CATS).map(function (k) { return '<option value="' + k + '"' + (k === t.cat ? ' selected' : '') + '>' + CATS[k] + '</option>'; }).join('') + '</select>';
+        who = '<select data-c="txcat" data-id="' + t.id + '" data-f="memberId"><option value="">-</option>' + memberOptions(t.memberId) + '</select>';
+      } else {
+        cat = '<span class="chip ' + (t.cat ? (t.amount < 0 ? 'off' : 'ok') : 'miss') + '">' + CATS[t.cat] + '</span>';
+        who = t.memberId ? esc(nameOf(t.memberId)) : '-';
+      }
+      return '<tr><td>' + esc(t.datetime.slice(5, 16)) + '</td><td style="text-align:left">' + esc(t.desc) + (t.memo ? ' <span class="sub">' + esc(t.memo) + '</span>' : '') + (t.month ? ' <span class="sub">(' + esc(t.month) + ')</span>' : '') + '</td>' +
+        '<td class="num" style="color:' + (t.amount < 0 ? 'var(--late)' : 'var(--ok)') + '">' + (t.amount > 0 ? '+' : '') + Number(t.amount).toLocaleString('ko-KR') + '</td><td>' + cat + '</td><td>' + who + '</td></tr>';
+    }).join('') + '</table></div>' : '<div class="empty">거래내역이 없습니다.</div>') + '</div>';
+    return h;
+  }
+
+  function vSet() {
+    var s = S.settings, a = admin(), dis = a ? '' : ' disabled', h = '';
+    h += '<div class="card"><h2>구성원<small>' + actives().length + '명</small></h2>';
+    if (S.members.length) h += '<ul class="list">' + S.members.map(function (m) {
+      return '<li><input id="mn-' + m.id + '" value="' + esc(m.name) + '" style="width:110px"' + dis + '>' +
+        '<label class="sub"><input type="checkbox" id="ma-' + m.id + '"' + (m.admin ? ' checked' : '') + dis + '> 총무</label>' +
+        '<label class="sub"><input type="checkbox" id="mv-' + m.id + '"' + (m.active ? ' checked' : '') + dis + '> 활동 중</label>' +
+        '<label class="sub grow" title="해외 체류 등: 출근 체크·당번·랩미팅 순서에서 빠지고 방비만 관리"><input type="checkbox" id="mr-' + m.id + '"' + (m.remote ? ' checked' : '') + dis + '> 방비만</label>' +
+        (a ? '<button class="btn sm" data-a="saveMember" data-id="' + m.id + '">저장</button>' +
+          '<button class="btn sm" style="color:var(--late)" data-a="delMember" data-id="' + m.id + '">삭제</button>' : '') + '</li>';
+    }).join('') + '</ul>';
+    if (a) h += '<div class="row" style="margin-top:10px"><input id="new-name" placeholder="이름" class="grow"><button class="btn pri" data-a="addMember">구성원 추가</button></div>' +
+      '<div class="sub" style="margin-top:6px">이름은 카카오뱅크 입금자명과 같게 적어야 자동 분류됩니다. 졸업 등으로 빠지는 사람은 "활동 중"을 끄면 기록이 남고, 삭제하면 기록까지 지워집니다. 해외 체류처럼 출근은 안 하지만 방비는 내는 사람은 "방비만"을 켜세요.</div>';
+    else h += '<div class="alert warn" style="margin-top:10px">구성원 추가·수정은 총무만 할 수 있습니다. 오른쪽 위 "내 이름 선택"에서 총무 이름을 고르세요.</div>';
+    h += '</div>';
+
+    h += '<div class="card"><h2>규칙</h2><div class="row">' +
+      '<label class="f">출근 기준 시간<input type="time" id="s-startTime" value="' + esc(s.startTime) + '"' + dis + '></label>' +
+      '<label class="f">월 방비(원)<input type="number" id="s-dues" value="' + s.dues + '" style="width:110px"' + dis + '></label>' +
+      '<label class="f">지각 단위(분)<input type="number" id="s-stepMin" value="' + s.stepMin + '" style="width:90px"' + dis + '></label>' +
+      '<label class="f">단위당 지각비(원)<input type="number" id="s-stepFee" value="' + s.stepFee + '" style="width:110px"' + dis + '></label>' +
+      '<label class="f">상한 적용 시점(분 초과)<input type="number" id="s-capMin" value="' + s.capMin + '" style="width:110px"' + dis + '></label>' +
+      '<label class="f">상한 지각비(원)<input type="number" id="s-capFee" value="' + s.capFee + '" style="width:110px"' + dis + '></label>' +
+      '<label class="f">방비 시작 월<input type="month" id="s-startMonth" value="' + esc(s.startMonth) + '"' + dis + '></label>' +
+      '<label class="f">출근 기록 시작일<input type="date" id="s-startDate" value="' + esc(s.startDate) + '"' + dis + '></label></div>' +
+      '<label class="f" style="margin-top:8px">추가 휴일 — 한국 공휴일과 대체공휴일은 ' + Core.KR_HOLIDAYS_UNTIL + '년까지 자동 적용됩니다. 임시공휴일·선거일만 쉼표로 구분해 적으세요 (예: 2027-10-01)<input id="s-holidays" value="' + esc(s.holidays) + '"' + dis + '></label>' +
+      (a ? '<button class="btn pri" data-a="saveSettings" style="margin-top:10px">규칙 저장</button>' : '<div class="sub" style="margin-top:8px">규칙은 총무만 바꿀 수 있습니다.</div>') + '</div>';
+
+    var meM = mem(me);
+    if (meM) {
+      var base = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
+      h += '<div class="card"><h2>내 이름 고정 주소</h2><div class="sub">이 브라우저에서는 한 번 고른 이름이 계속 기억됩니다. 아래 주소를 즐겨찾기해 두면 브라우저 기록을 지우거나 다른 컴퓨터에서 열어도 항상 ' + esc(meM.name) + ' 님으로 열립니다.</div>' +
+        '<input readonly onfocus="this.select()" style="width:100%;margin-top:8px" value="' + esc(linkFor(meM.id)) + '"></div>';
+    }
+    if (a && S.members.length) {
+      var base2 = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
+      h += '<div class="card"><h2>구성원별 고정 주소<small>총무</small></h2><div class="sub">각자에게 자기 주소를 보내 주세요. 그 주소로 열면 항상 그 사람 이름으로 열립니다.</div><ul class="list" style="margin-top:6px">' +
+        actives().map(function (m) {
+          return '<li><span style="min-width:64px">' + esc(m.name) + '</span><input readonly onfocus="this.select()" class="grow" style="min-width:0" value="' + esc(linkFor(m.id)) + '"></li>';
+        }).join('') + '</ul>' +
+        '<textarea readonly onfocus="this.select()" style="margin-top:8px;min-height:120px" title="전체 복사용">' + esc(actives().map(function (m) { return m.name + ': ' + linkFor(m.id); }).join('\n')) + '</textarea>' +
+        '<div class="sub">아래 칸을 눌러 전체를 복사하면 단체방에 한 번에 붙여넣을 수 있습니다.</div></div>';
+    }
+    if (a) h += '<div class="card"><h2>과거 기록 일괄 입력<small>총무</small></h2><div class="sub">앱을 쓰기 전의 내역을 한 줄에 하나씩 적습니다. 지각은 이미 낸 것으로(정산 완료) 기록되고 당번으로 바뀌지 않습니다.</div>' +
+      '<textarea id="bulk-t" style="margin-top:8px;min-height:140px" placeholder="지각 2026-12-22 홍길동 2000&#10;방비 2026-12 홍길동&#10;당번 홍길동"></textarea>' +
+      '<div class="row" style="margin-top:8px"><button class="btn pri" data-a="bulk">일괄 반영</button></div></div>';
+    var ord = Core.meetOrder(S);
+    h += '<div class="card"><h2>랩미팅</h2><div class="row">' +
+      '<label class="f">기본 요일<select id="s-meetDay"' + dis + '>' + ['월', '화', '수', '목', '금'].map(function (d, i) { return '<option value="' + (i + 1) + '"' + (+s.meetDay === i + 1 ? ' selected' : '') + '>' + d + '요일</option>'; }).join('') + '</select></label>' +
+      '<label class="f">순서가 시작되는 주 (그 주의 아무 날짜)<input type="date" id="s-meetStart" value="' + esc(s.meetStart || s.startDate) + '"' + dis + '></label>' +
+      (a ? '<button class="btn pri" data-a="saveMeet" style="align-self:flex-end">저장</button>' : '') + '</div>' +
+      '<div class="sub" style="margin:10px 0 4px">발표 순서 (위에서부터 2명씩, 끝나면 처음으로 돌아갑니다)</div><ul class="list">' + ord.map(function (id, i) {
+        return '<li><span style="min-width:22px" class="sub">' + (i + 1) + '</span><span class="grow">' + esc(nameOf(id)) + '</span>' +
+          (a ? '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+            '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="1"' + (i === ord.length - 1 ? ' disabled' : '') + '>▼</button>' : '') + '</li>';
+      }).join('') + '</ul></div>';
+
+    if (LOCAL) h += '<div class="card"><h2>데이터 (이 초안은 이 브라우저에만 저장됩니다)</h2><div class="row">' +
+      '<button class="btn" data-a="export">백업 파일 받기</button><label class="btn">백업 불러오기<input type="file" id="imp-file" accept=".json" hidden></label>' +
+      '<button class="btn" data-a="seed">예시 데이터 채우기</button><button class="btn" data-a="reset">전체 초기화</button></div></div>';
+    return h;
+  }
+
+  /* ---- 거래내역 파일 해석 ---- */
+  function loadXLSX() {
+    return new Promise(function (res, rej) {
+      if (window.XLSX) return res();
+      var s = document.createElement('script');
+      s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      s.onload = function () { res(); };
+      s.onerror = function () { rej(new Error('엑셀 해석 모듈을 불러오지 못했습니다. 붙여넣기를 이용하세요.')); };
+      document.head.appendChild(s);
+    });
+  }
+  function parseBank(aoa) {
+    var clean = function (c) { return String(c == null ? '' : c).replace(/\s/g, ''); };
+    var hi = -1;
+    aoa.forEach(function (r, i) { if (hi < 0 && r.some(function (c) { return clean(c).indexOf('거래일') === 0; })) hi = i; });
+    if (hi < 0) throw new Error("'거래일시' 머리글을 찾지 못했습니다. 파일 형식을 확인하세요.");
+    var H = aoa[hi].map(clean);
+    var col = function () { var names = [].slice.call(arguments); for (var i = 0; i < H.length; i++) for (var j = 0; j < names.length; j++) if (H[i].indexOf(names[j]) >= 0) return i; return -1; };
+    var cD = col('거래일'), cA = col('거래금액'), cIn = col('입금'), cOut = col('출금'), cB = col('잔액'),
+      cK = H.indexOf('구분'), cDesc = col('내용', '적요', '기재'), cM = col('메모');
+    var num = function (v) { return Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')) || 0; };
+    var rows = [];
+    aoa.slice(hi + 1).forEach(function (r) {
+      var dt = String(r[cD] == null ? '' : r[cD]).trim().replace(/[.\/]/g, '-').replace('T', ' ');
+      if (!/^\d{4}-\d{2}-\d{2}/.test(dt)) return;
+      var kind = cK >= 0 ? String(r[cK] || '') : '';
+      var amount = cA >= 0 ? num(r[cA]) : (cIn >= 0 ? num(r[cIn]) : 0) - (cOut >= 0 ? Math.abs(num(r[cOut])) : 0);
+      if (kind.indexOf('출금') >= 0 && amount > 0) amount = -amount;
+      rows.push({ datetime: dt, amount: amount, balance: cB >= 0 ? num(r[cB]) : 0, kind: kind, desc: cDesc >= 0 ? String(r[cDesc] || '').trim() : '', memo: cM >= 0 ? String(r[cM] || '').trim() : '' });
+    });
+    if (!rows.length) throw new Error('거래 행을 찾지 못했습니다.');
+    return rows;
+  }
+  function importRows(rows) {
+    act({ type: 'importTx', rows: rows }).then(function (ok) {
+      if (ok) toast('거래 ' + rows.length + '건 중 새로 ' + (S.lastImport || 0) + '건을 가져왔습니다.');
+    });
+  }
+  /* ---- 거래내역 캡처(이미지) → 글자 인식 → 미납 비교 ---- */
+  var cap = { busy: false, text: null };
+  function loadScript(src, test) {
+    return new Promise(function (res, rej) {
+      if (test()) return res();
+      var s = document.createElement('script');
+      s.src = src; s.onload = function () { res(); };
+      s.onerror = function () { rej(new Error('필요한 모듈을 불러오지 못했습니다. 인터넷 연결을 확인하세요.')); };
+      document.head.appendChild(s);
+    });
+  }
+  function runOcr(file) {
+    cap = { busy: true, text: null }; render();
+    loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js', function () { return !!window.Tesseract; }).then(function () {
+      return Tesseract.recognize(file, 'kor+eng', {
+        logger: function (m) {
+          var el = document.getElementById('cap-status');
+          if (el) el.textContent = m.status === 'recognizing text' ? '글자 인식 중… ' + Math.round(m.progress * 100) + '%' : '인식 준비 중… (처음 한 번은 20~30초 걸립니다)';
+        }
+      });
+    }).then(function (r) { cap = { busy: false, text: r.data.text }; render(); },
+      function (e) { cap = { busy: false, text: null }; render(); toast('글자 인식에 실패했습니다: ' + ((e && e.message) || e)); });
+  }
+  /* 인식된 글자에서 "구성원 이름 + 입금액" 쌍을 찾는다 */
+  function parseCapture(text) {
+    var out = [], date = '';
+    var lines = String(text || '').split(/\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var flats = lines.map(function (s) { return s.replace(/\s/g, ''); });
+    var amtRe = /([\-−–—])?(\d[\d,.]*)원/;
+    var ms = actives().map(function (m) { return { id: m.id, key: m.name.replace(/\s/g, '') }; }).filter(function (m) { return m.key; });
+    var hasName = function (f) { return ms.some(function (m) { return f.indexOf(m.key) >= 0; }); };
+    lines.forEach(function (ln, i) {
+      var dm = ln.match(/\d{4}\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/) || ln.match(/(?:^|[^\d.,])(\d{1,2})\s*[.\/]\s*(\d{1,2})(?![\d,.:]|\s*원)/) || ln.match(/^(\d{2})(\d{2})(?=\s)/); // 마지막은 점이 빠져 읽힌 날짜(1222)
+      if (dm && +dm[1] >= 1 && +dm[1] <= 12 && +dm[2] >= 1 && +dm[2] <= 31) date = p2(+dm[1]) + '.' + p2(+dm[2]);
+      ms.forEach(function (m) {
+        var at = flats[i].indexOf(m.key);
+        if (at < 0) return;
+        var am = null, tm = '';
+        for (var k = 0; k < 3 && i + k < lines.length; k++) {
+          if (k > 0 && hasName(flats[i + k])) break;
+          if (!am) am = (k === 0 ? flats[i].slice(at + m.key.length) : flats[i + k]).match(amtRe);
+          if (!tm) { var t = lines[i + k].match(/(\d{1,2}):(\d{2})/); if (t) tm = p2(+t[1]) + ':' + t[2]; }
+        }
+        if (!am || am[1]) return; // 금액이 없거나 출금(-)이면 제외
+        var amount = +am[2].replace(/\D/g, '');
+        if (amount) out.push({ memberId: m.id, amount: amount, date: date, time: tm, key: [m.id, date, tm, amount].join('|') });
+      });
+    });
+    return out;
+  }
+  /* 찾은 입금을 미납 방비·미정산 지각비와 맞춰 본다 */
+  function reconcile(deps) {
+    var cur = nowCtx().date.slice(0, 7), dues = +S.settings.dues, seen = {}, rows = [], extra = [], dup = 0;
+    (S.deposits || []).forEach(function (d) { seen[d.key] = 1; });
+    var sum = function (l) { return l.reduce(function (s, o) { return s + o.amount; }, 0); };
+    actives().forEach(function (m) {
+      var ob = Core.unpaidDues(S, m, cur).map(function (ym) { return { kind: 'dues', month: ym, amount: dues, label: (+ym.slice(5)) + '월 방비' }; })
+        .concat(Core.unpaidFees(S, m.id).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (a) { return { kind: 'fee', id: a.id, amount: a.fee, label: dayLabel(a.date) + ' 지각비' }; }));
+      deps.filter(function (d) { return d.memberId === m.id; }).forEach(function (d) {
+        if (seen[d.key]) { dup++; return; }
+        var open = ob.filter(function (o) { return !o.dep; });
+        var od = open.filter(function (o) { return o.kind === 'dues'; }), of = open.filter(function (o) { return o.kind === 'fee'; });
+        var same = of.filter(function (o) { return o.amount === d.amount; })[0], pick = null;
+        if (d.amount === dues && od.length) pick = [od[0]];
+        else if (same) pick = [same];
+        else if (open.length && sum(open) === d.amount) pick = open;
+        else if (of.length && sum(of) === d.amount) pick = of;
+        else if (d.amount % dues === 0 && d.amount / dues <= od.length) pick = od.slice(0, d.amount / dues);
+        if (pick) pick.forEach(function (o) { o.dep = d; }); else extra.push({ m: m, d: d });
+      });
+      ob.forEach(function (o) { rows.push({ m: m, o: o }); });
+    });
+    return { rows: rows, extra: extra, dup: dup, found: deps.length };
+  }
+  function capHtml() {
+    if (cap.busy) return '<div class="alert info" id="cap-status" style="margin-top:10px">인식 준비 중…</div>';
+    if (cap.text == null) return '';
+    var r = reconcile(parseCapture(cap.text)), when = function (d) { return [d.date, d.time].filter(Boolean).join(' ') || '일시 미확인'; };
+    var ok = r.rows.filter(function (x) { return x.o.dep; }), no = r.rows.filter(function (x) { return !x.o.dep; });
+    var h = '<div class="alert ' + (no.length ? '' : 'info') + '" style="margin-top:10px">캡처에서 구성원 입금 ' + r.found + '건을 찾았습니다. ' +
+      (no.length ? '<b>미납 ' + no.length + '건 · ' + won(no.reduce(function (s, x) { return s + x.o.amount; }, 0)) + '</b>' : '<b>미납 없음</b>') +
+      (ok.length ? ' · 입금 확인 ' + ok.length + '건' : '') + (r.dup ? ' · 이미 처리한 입금 ' + r.dup + '건 제외' : '') + '</div>';
+    if (r.rows.length) h += '<div class="scroll"><table><tr><th>이름</th><th>항목</th><th class="num">금액</th><th>캡처 대조 결과</th></tr>' + r.rows.map(function (x) {
+      return '<tr><td>' + esc(x.m.name) + '</td><td>' + esc(x.o.label) + '</td><td class="num">' + won(x.o.amount) + '</td><td>' +
+        (x.o.dep ? '<span class="chip ok">입금 확인 · ' + esc(when(x.o.dep)) + '</span>' : '<span class="chip late">미납</span>') + '</td></tr>';
+    }).join('') + '</table></div>';
+    if (r.extra.length) h += '<div class="sub" style="margin-top:8px">맞는 항목이 없는 입금: ' + r.extra.map(function (x) { return esc(x.m.name) + ' ' + won(x.d.amount) + ' (' + esc(when(x.d)) + ')'; }).join(', ') + '</div>';
+    h += '<div class="row" style="margin-top:10px">' + (admin() && ok.length ? '<button class="btn pri" data-a="capApply">입금 확인된 ' + ok.length + '건 납부 처리</button>' : '') +
+      '<button class="btn" data-a="capClear">닫기</button></div>' +
+      '<details style="margin-top:8px"><summary class="sub">인식된 글자 보기·고치기 (이름이나 금액이 잘못 읽혔을 때)</summary>' +
+      '<textarea id="cap-text">' + esc(cap.text) + '</textarea><button class="btn" data-a="capRe" style="margin-top:6px">고친 글자로 다시 비교</button></details>';
+    return h;
+  }
+
+  /* ---- 예시 데이터 (독립 웹앱 초안 전용) ---- */
+  function seed() {
+    var c = nowCtx(), st = Core.initState(c.date), days = [], d = new Date(c.date + 'T00:00:00Z');
+    while (days.length < 5) { d.setUTCDate(d.getUTCDate() - 1); var s = d.toISOString().slice(0, 10); if (Core.isWorkday(st, s)) days.unshift(s); }
+    st.settings.startDate = days[0];
+    var ctx = function () { return { date: c.date, time: c.time, actorId: st.members[0] ? st.members[0].id : '' }; };
+    ['김하늘', '이도윤', '박서연', '최민준', '정유나', '강지호', '윤서진', '임재현'].forEach(function (n) { Core.apply(st, { type: 'addMember', name: n }, ctx()); });
+    var M = st.members;
+    Core.apply(st, { type: 'addException', memberId: M[3].id, date: days[2], reason: 'vacation', note: '연차' }, ctx());
+    Core.apply(st, { type: 'addException', memberId: M[5].id, date: days[4], reason: 'trip', note: '학회' }, ctx());
+    days.forEach(function (day, j) {
+      M.forEach(function (m, i) {
+        if ((i === 3 && j === 2) || (i === 5 && j === 4) || (i === 6 && j === 4)) return;
+        var t = '09:' + p2(40 + ((i * 7 + j * 3) % 20));
+        if ((i + j) % 5 === 0) t = '10:07';
+        if (i === 1 && j === 3) t = '10:55';
+        if (i === 7 && j === 1) t = '11:20';
+        if (i === 7 && j === 3) t = '10:24';
+        Core.apply(st, { type: 'manualAttendance', memberId: m.id, date: day, time: t }, ctx());
+      });
+    });
+    var ym = c.date.slice(0, 7), bal = 84000, rows = [];
+    var push = function (day, time, amt, desc) { bal += amt; rows.push({ datetime: ym + '-' + day + ' ' + time, amount: amt, balance: bal, kind: amt < 0 ? '출금' : '입금', desc: desc, memo: '' }); };
+    M.slice(0, 6).forEach(function (m, i) { push('0' + (1 + (i % 3)), '1' + i + ':12:00', 10000, m.name); });
+    push('04', '18:20:11', -23500, '간식(마트)');
+    push('05', '09:02:40', 1000, M[1].name);
+    push('06', '12:40:05', 30000, '교수님 지원');
+    Core.apply(st, { type: 'importTx', rows: rows }, ctx());
+    delete st.lastImport;
+    localStorage.setItem(LS, JSON.stringify(st));
+    S = st; me = M[0].id; localStorage.setItem('labmgr.me', me); tab = 'home'; render();
+    toast('예시 데이터를 채웠습니다. 총무(' + M[0].name + ')로 보고 있습니다.');
+  }
+
+  /* ---- 이벤트 ---- */
+  var val = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
+  var A = {
+    tab: function (d) { tab = d.t; render(); window.scrollTo(0, 0); },
+    seed: function () { if (!S.members.length) seed(); else ask('지금 데이터를 지우고 예시 데이터로 바꿀까요?', seed); },
+    checkin: function () { act({ type: 'checkIn', memberId: me }, '출근 체크했습니다.'); },
+    capRe: function () { cap = { busy: false, text: val('cap-text') }; render(); },
+    capClear: function () { cap = { busy: false, text: null }; render(); },
+    capApply: function () {
+      var r = reconcile(parseCapture(cap.text)), dues = [], fees = [], keys = {};
+      r.rows.forEach(function (x) {
+        if (!x.o.dep) return;
+        if (x.o.kind === 'dues') dues.push({ memberId: x.m.id, month: x.o.month }); else fees.push(x.o.id);
+        keys[x.o.dep.key] = { key: x.o.dep.key, memberId: x.m.id, amount: x.o.dep.amount, date: x.o.dep.date };
+      });
+      act({ type: 'settle', dues: dues, fees: fees, deposits: Object.keys(keys).map(function (k) { return keys[k]; }) }, (dues.length + fees.length) + '건을 납부 처리했습니다.');
+    },
+    month: function (d) {
+      var y = +viewMonth.slice(0, 4), m = +viewMonth.slice(5, 7) + (+d.d);
+      if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
+      viewMonth = y + '-' + p2(m); render();
+    },
+    addExc: function () { act({ type: 'addException', memberId: val('ex-m'), date: val('ex-d'), reason: val('ex-t'), note: val('ex-n') }, '등록했습니다.'); },
+    delExc: function (d) { act({ type: 'deleteException', id: d.id }, '삭제했습니다.'); },
+    manual: function () { act({ type: 'manualAttendance', memberId: val('ma-m'), date: val('ma-d'), time: val('ma-t') }, '저장했습니다.'); },
+    dues: function (d) { act({ type: 'setDues', memberId: d.m, month: d.month, paid: !!d.paid }); },
+    feePaid: function (d) { act({ type: 'setFeePaid', id: d.id, paid: true }, '정산 처리했습니다.'); },
+    bulk: function () { var t = val('bulk-t'); ask('적은 내용을 한 번에 반영할까요?', function () { act({ type: 'bulkHistory', text: t }, '일괄 반영했습니다.'); }); },
+    addDuty: function () { act({ type: 'addDuty', memberId: val('du-m'), week: val('du-w') }, '당번을 추가했습니다.'); },
+    delDuty: function (d) { ask('이 당번을 삭제할까요?', function () { act({ type: 'deleteDuty', id: d.id }, '당번을 삭제했습니다.'); }); },
+    dutyDone: function (d) { act({ type: 'dutyDone', id: d.id }, '당번 수행 완료로 처리했습니다.'); },
+    paste: function () {
+      try { importRows(parseBank(val('tx-paste').split(/\r?\n/).map(function (l) { return l.split('\t'); }))); } catch (e) { toast(e.message); }
+    },
+    addMember: function () {
+      act({ type: 'addMember', name: val('new-name') }, '추가했습니다.').then(function (ok) {
+        // 첫 구성원(총무)을 추가한 직후에는 그 사람으로 자동 선택해야 다음 사람을 계속 추가할 수 있다
+        if (ok && !me && S.members.length === 1) {
+          me = S.members[0].id;
+          try { localStorage.setItem('labmgr.me', me); } catch (x) {}
+          render();
+          toast(S.members[0].name + ' 님을 총무로 등록하고 선택했습니다. 이어서 추가하세요.');
+        }
+      });
+    },
+    saveMember: function (d) {
+      act({ type: 'updateMember', id: d.id, name: val('mn-' + d.id), admin: document.getElementById('ma-' + d.id).checked, active: document.getElementById('mv-' + d.id).checked, remote: document.getElementById('mr-' + d.id).checked }, '저장했습니다.');
+    },
+    saveMeet: function () { act({ type: 'saveSettings', values: { meetDay: val('s-meetDay'), meetStart: val('s-meetStart') } }, '랩미팅 설정을 저장했습니다.'); },
+    meetShift: function (d) {
+      var ord = Core.meetOrder(S), i = ord.indexOf(d.id), j = i + (+d.d);
+      if (i < 0 || j < 0 || j >= ord.length) return;
+      ord[i] = ord[j]; ord[j] = d.id;
+      act({ type: 'meetOrder', order: ord });
+    },
+    meetSkip: function (d) { act({ type: 'meetSkip', week: d.week, skip: !!d.skip }, d.skip ? '쉬는 주로 지정했습니다. 순서가 한 주씩 밀립니다.' : '쉼을 취소했습니다.'); },
+    meetMove: function (d) { act({ type: 'meetMove', week: d.week, date: '' }, '기본 날짜로 되돌렸습니다.'); },
+    delMember: function (d) {
+      var m = mem(d.id);
+      if (!m) return;
+      var n = S.attendance.filter(function (x) { return x.memberId === m.id; }).length +
+        S.dues.filter(function (x) { return x.memberId === m.id; }).length +
+        S.exceptions.filter(function (x) { return x.memberId === m.id; }).length +
+        S.duties.filter(function (x) { return x.memberId === m.id; }).length;
+      var msg = m.name + ' 님을 삭제할까요?' + (n ? '\n\n이 사람의 출근·방비·당번 기록 ' + n + '건도 함께 지워지며 되돌릴 수 없습니다.\n졸업 등으로 빠지는 경우에는 삭제 대신 "활동 중" 체크를 끄면 기록이 보존됩니다.' : '');
+      ask(msg, function () { act({ type: 'deleteMember', id: m.id }, m.name + ' 님을 삭제했습니다.'); });
+    },
+    saveSettings: function () {
+      var v = {};
+      ['startTime', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee', 'startMonth', 'startDate', 'holidays'].forEach(function (k) { v[k] = val('s-' + k); });
+      act({ type: 'saveSettings', values: v }, '규칙을 저장했습니다.');
+    },
+    export: function () {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }));
+      a.download = 'lab-manager-' + nowCtx().date + '.json'; a.click();
+    },
+    reset: function () { ask('모든 데이터를 지울까요? 되돌릴 수 없습니다.', function () { localStorage.removeItem(LS); S = Core.initState(nowCtx().date); me = ''; render(); }); }
+  };
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-a]');
+    if (b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b.dataset, b);
+  });
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.id === 'me') { me = t.value; try { localStorage.setItem('labmgr.me', me); } catch (x) {} render(); return; }
+    if (t.dataset.c === 'txcat') {
+      var row = S.tx.filter(function (x) { return x.id === t.dataset.id; })[0];
+      var a = { type: 'setTxCat', id: row.id, cat: row.cat, memberId: row.memberId };
+      a[t.dataset.f] = t.value;
+      act(a).then(function (ok) { if (!ok) render(); });
+      return;
+    }
+    if (t.id === 'tx-file' && t.files[0]) {
+      var f = t.files[0];
+      loadXLSX().then(function () { return f.arrayBuffer(); }).then(function (buf) {
+        var wb = XLSX.read(buf, { type: 'array' });
+        importRows(parseBank(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' })));
+      }).catch(function (err) { toast(/password|encrypt/i.test(String(err && err.message)) ? '암호가 걸린 파일입니다. 엑셀에서 열어 표를 복사해 붙여넣기 하세요.' : (err.message || '파일을 읽지 못했습니다.')); });
+      return;
+    }
+    if (t.id === 'cap-file' && t.files[0]) { runOcr(t.files[0]); return; }
+    if (t.dataset.c === 'meetMove') {
+      if (!t.value) { render(); return; }
+      act({ type: 'meetMove', week: t.dataset.week, date: t.value }, '미팅 날짜를 바꿨습니다.').then(function (ok) { if (!ok) render(); });
+      return;
+    }
+    if (t.id === 'imp-file' && t.files[0]) {
+      t.files[0].text().then(function (txt) {
+        var st = JSON.parse(txt);
+        if (!st.settings || !st.members) throw new Error('백업 파일 형식이 아닙니다.');
+        localStorage.setItem(LS, JSON.stringify(st)); S = st; render(); toast('백업을 불러왔습니다.');
+      }).catch(function (err) { toast(err.message); });
+    }
+  });
+  document.addEventListener('paste', function (e) {
+    if (!S || tab !== 'ledger' || cap.busy) return;
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf('image/') === 0) { e.preventDefault(); runOcr(items[i].getAsFile()); return; }
+    }
+  });
+  setInterval(function () {
+    var ae = document.activeElement;
+    if (S && tab === 'home' && !busy && !(ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName))) render();
+  }, 30000);
+
+  /* 주소에 ?me=구성원ID 가 있으면 그 사람으로 고정해서 연다 */
+  function linkedMe() {
+    return new Promise(function (res) {
+      try {
+        if (IS_GAS && google.script.url && google.script.url.getLocation) {
+          var done = false;
+          google.script.url.getLocation(function (loc) { done = true; res((loc && loc.parameter && loc.parameter.me) || ''); });
+          setTimeout(function () { if (!done) res(''); }, 3000);
+        } else res(new URLSearchParams(location.search).get('me') || '');
+      } catch (e) { res(''); }
+    });
+  }
+  function boot() {
+    Promise.all([Api.load(), linkedMe()]).then(function (r) {
+      S = r[0];
+      if (r[1] && mem(r[1])) { me = r[1]; try { localStorage.setItem('labmgr.me', me); } catch (x) {} }
+      render();
+    }, function (e) {
+      $('#main').innerHTML = '<div class="card">데이터를 불러오지 못했습니다: ' + esc(e.message) + '</div>' +
+        (API ? '<div class="card"><h2>접근 코드</h2><div class="sub">총무에게 받은 주소로 열면 자동으로 들어갑니다. 코드만 받았다면 아래에 적으세요.</div>' +
+          '<div class="row" style="margin-top:8px"><input id="key-in" class="grow" placeholder="접근 코드"><button class="btn pri" id="key-ok">확인</button></div></div>' : '');
+      var b = document.getElementById('key-ok');
+      if (b) b.onclick = function () {
+        KEY = document.getElementById('key-in').value.trim();
+        try { localStorage.setItem('labmgr.key', KEY); } catch (x) {}
+        $('#main').innerHTML = '<div class="card">불러오는 중…</div>';
+        boot();
+      };
+    });
+  }
+  boot();
+  window.__lab = { state: function () { return S; }, parseBank: parseBank, parseCapture: parseCapture, runOcr: runOcr, cap: function () { return cap; } };
+})();
+</script>
+</body>
+</html>
