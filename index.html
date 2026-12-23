@@ -102,7 +102,7 @@ var Core = (function () {
         stepMin: 10, stepFee: 1000, capMin: 60, capFee: 10000,
         labLat: '', labLng: '', radius: 200,
         startMonth: today.slice(0, 7), startDate: today, holidays: '',
-        meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: ''
+        meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: '', meetPicks: ''
       },
       members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: []
     };
@@ -234,6 +234,12 @@ var Core = (function () {
     listOf(st.settings.meetMoves).forEach(function (p) { var a = p.split('='); if (a[1]) o[a[0]] = a[1]; });
     return o;
   }
+  /* 특정 주의 발표자를 총무가 직접 정한 것: "주=id+id,주=id" */
+  function meetPicks(st) {
+    var o = {};
+    listOf(st.settings.meetPicks).forEach(function (p) { var a = p.split('='); if (a[1]) o[a[0]] = a[1].split('+').filter(Boolean); });
+    return o;
+  }
   /* 그 주의 랩미팅 날짜. 날짜를 따로 바꿨으면 그 날, 아니면 기본 요일.
      기본 요일이 휴일이면 그 주의 휴일이 아닌 마지막 평일. 평일이 하나도 없으면 '' */
   function meetDate(st, week) {
@@ -246,7 +252,7 @@ var Core = (function () {
   }
   /* 시작 주부터 upto 주(월요일 날짜)까지의 랩미팅 목록 */
   function meetings(st, upto) {
-    var ord = meetOrder(st), skips = listOf(st.settings.meetSkips), moves = meetMoves(st), out = [], idx = 0;
+    var ord = meetOrder(st), skips = listOf(st.settings.meetSkips), moves = meetMoves(st), picks = meetPicks(st), out = [], idx = 0;
     var w = mondayOf(st.settings.meetStart || st.settings.startDate);
     for (var n = 0; w <= upto && n < 520; n++, w = addDays(w, 7)) {
       var date = meetDate(st, w);
@@ -255,6 +261,12 @@ var Core = (function () {
         m.presenters.push(ord[idx % ord.length]);
         if (ord.length > 1) m.presenters.push(ord[(idx + 1) % ord.length]);
         idx += 2;
+      }
+      // 직접 정한 발표자가 있으면 그 주만 바꾼다 (뒤 주의 순서는 그대로)
+      if (!m.skipped && date && picks[w]) {
+        m.auto = m.presenters;
+        m.presenters = picks[w].filter(function (id) { return member(st, id); });
+        m.picked = true;
       }
       out.push(m);
     }
@@ -395,6 +407,16 @@ var Core = (function () {
         moves[week] = a.date;
       } else delete moves[week];
       st.settings.meetMoves = Object.keys(moves).sort().map(function (w) { return w + '=' + moves[w]; }).join(',');
+    },
+    /* 특정 주의 발표자를 직접 지정. ids 가 비면 원래 순서로 되돌린다 */
+    meetPick: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.week || '')) fail('주를 찾을 수 없습니다.');
+      var week = mondayOf(a.week), picks = meetPicks(st);
+      var ids = (a.ids || []).filter(function (id, i, arr) { return member(st, id) && arr.indexOf(id) === i; });
+      if (a.ids && a.ids.length && !ids.length) fail('발표자를 한 명 이상 고르세요.');
+      if (ids.length) picks[week] = ids; else delete picks[week];
+      st.settings.meetPicks = Object.keys(picks).sort().map(function (w) { return w + '=' + picks[w].join('+'); }).join(',');
     },
     meetOrder: function (st, a, ctx) {
       needAdmin(st, ctx);
@@ -648,7 +670,7 @@ var Core = (function () {
     return base + '?me=' + id + (!LOCAL && KEY ? '&k=' + encodeURIComponent(KEY) : '');
   }
   var LS = 'labmgr.state.v1';
-  var S = null, me = '', tab = 'home', viewMonth = '', busy = false;
+  var S = null, me = '', tab = 'home', viewMonth = '', busy = false, editWeek = '';
   try { me = localStorage.getItem('labmgr.me') || ''; } catch (e) {}
 
   var $ = function (s) { return document.querySelector(s); };
@@ -784,12 +806,16 @@ var Core = (function () {
     $('#mode').textContent = LOCAL ? '이 기기에 저장' : '구글 시트 연동';
     $('#me').innerHTML = '<option value="">내 이름 선택</option>' + memberOptions(me);
     var alerts = myAlerts().length;
-    var tabs = [['home', '오늘'], ['att', '출근기록'], ['cal', '일정'], ['dues', '방비·정산'], ['ledger', '장부'], ['set', '설정']];
+    // 설정은 총무에게만 보인다 (구성원이 아직 없을 때는 첫 등록을 위해 보인다)
+    var canSet = admin() || !S.members.length;
+    if (tab === 'set' && !canSet) tab = 'home';
+    var tabs = [['home', '일정'], ['att', '출근기록'], ['meet', '랩미팅'], ['dues', '방비·정산'], ['ledger', '장부']];
+    if (canSet) tabs.push(['set', '설정']);
     $('#nav').innerHTML = tabs.map(function (t) {
       return '<button data-a="tab" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] +
         (t[0] === 'home' && alerts ? '<span class="dot">' + alerts + '</span>' : '') + '</button>';
     }).join('');
-    $('#main').innerHTML = ({ home: vHome, att: vAtt, cal: vCal, dues: vDues, ledger: vLedger, set: vSet })[tab]();
+    $('#main').innerHTML = ({ home: vHome, att: vAtt, meet: vMeet, dues: vDues, ledger: vLedger, set: vSet })[tab]();
   }
 
   function vHome() {
@@ -813,6 +839,8 @@ var Core = (function () {
 
     h += myAlerts().map(function (a) { return '<div class="alert ' + a.cls + '">' + esc(a.text) + '</div>'; }).join('');
 
+    h += calCard();
+
     var bal = balance(), ud = allUnpaidDues(), uf = Core.unpaidFees(S);
     h += '<div class="stats" style="margin-top:12px">' +
       '<div class="stat"><span class="sub">방비 잔액</span><b>' + (bal == null ? '내역 없음' : won(bal)) + '</b></div>' +
@@ -825,7 +853,7 @@ var Core = (function () {
     }).join('') + '</ul></div>';
 
     var nextMeet = meetList(Core.mondayOf(c.date), 8).filter(function (m) { return !m.skipped && m.date && m.date >= c.date; })[0];
-    if (nextMeet) h += '<div class="card"><h2>다음 랩미팅</h2><div class="row"><span class="grow"><b>' + dayLabel(nextMeet.date) + '</b> · 발표 ' + esc(names(nextMeet.presenters)) + '</span><button class="btn sm" data-a="tab" data-t="cal">순서 보기</button></div></div>';
+    if (nextMeet) h += '<div class="card"><h2>다음 랩미팅</h2><div class="row"><span class="grow"><b>' + dayLabel(nextMeet.date) + '</b> · 발표 ' + esc(names(nextMeet.presenters)) + '</span><button class="btn sm" data-a="tab" data-t="meet">순서 보기</button></div></div>';
 
     var pend = S.duties.filter(function (d) { return !d.done; }).sort(function (a, b) { return (a.week || '9') < (b.week || '9') ? -1 : 1; });
     h += '<div class="card"><h2>당번 일정<small>' + pend.length + '명 대기</small></h2>' + (pend.length ? '<ul class="list">' + pend.map(function (d) {
@@ -894,7 +922,7 @@ var Core = (function () {
   function meetList(fromWeek, count) {
     return Core.meetings(S, Core.addDays(fromWeek, 7 * (count - 1))).filter(function (m) { return m.week >= fromWeek; });
   }
-  function vCal() {
+  function calCard() {
     var c = nowCtx();
     if (!viewMonth) viewMonth = c.date.slice(0, 7);
     var y = +viewMonth.slice(0, 4), mo = +viewMonth.slice(5, 7);
@@ -920,25 +948,49 @@ var Core = (function () {
     h += '</div>';
     h += agenda.length ? '<ul class="list" style="margin-top:10px">' + agenda.join('') + '</ul>' : '<div class="empty">이 달에 표시할 일정이 없습니다.</div>';
     h += '</div>';
+    return h;
+  }
 
+  function vMeet() {
+    var c = nowCtx(), h = '', s = S.settings, a = admin(), dis = a ? '' : ' disabled';
     var curWeek = Core.mondayOf(c.date), list = meetList(curWeek, 10);
     h += '<div class="card"><h2>랩미팅 예상 순서<small>매주 2명</small></h2>';
     if (!actives().length) h += '<div class="empty">구성원을 먼저 추가하세요.</div>';
     else h += '<ul class="list">' + list.map(function (m) {
       var label = m.skipped ? '<span class="chip off">쉼</span> <span class="sub">' + weekLabel(m.week) + '</span>'
         : !m.date ? '<span class="chip off">휴일</span> <span class="sub">' + weekLabel(m.week) + ' · 평일 없음</span>'
-        : '<b>' + dayLabel(m.date) + '</b>' + (m.moved ? ' <span class="chip exc">날짜 변경</span>' : '') + ' · ' + esc(names(m.presenters));
+        : '<b>' + dayLabel(m.date) + '</b>' + (m.moved ? ' <span class="chip exc">날짜 변경</span>' : '') + (m.picked ? ' <span class="chip exc">발표자 변경</span>' : '') + ' · ' + esc(names(m.presenters));
       var ctl = '';
       if (admin() && (m.date || m.skipped)) {
         ctl = m.skipped ? '<button class="btn sm" data-a="meetSkip" data-week="' + m.week + '">쉼 취소</button>'
           : '<input type="date" data-c="meetMove" data-week="' + m.week + '" value="' + m.date + '" min="' + m.week + '" max="' + Core.addDays(m.week, 6) + '" style="padding:2px 4px;font-size:12px;width:128px" title="이 주의 미팅 날짜 변경">' +
             (m.moved ? '<button class="btn sm" data-a="meetMove" data-week="' + m.week + '">기본 날짜로</button>' : '') +
+            '<button class="btn sm" data-a="meetEdit" data-week="' + m.week + '">발표자 변경</button>' +
             '<button class="btn sm" data-a="meetSkip" data-week="' + m.week + '" data-skip="1">이 주 쉬기</button>';
       }
-      return '<li style="flex-wrap:wrap"><span class="grow">' + label + '</span>' + ctl + '</li>';
+      var ed = '';
+      if (admin() && editWeek === m.week && m.date && !m.skipped) {
+        ed = '<div style="flex-basis:100%;background:var(--bg);border-radius:8px;padding:8px 10px;margin-top:6px"><div class="sub">이 주 발표자를 고르세요. 사람을 더하거나 빼거나 바꿀 수 있습니다.</div>' +
+          '<div class="row" style="margin-top:6px">' + actives().map(function (x) {
+            return '<label class="sub"><input type="checkbox" class="mp-c" value="' + x.id + '"' + (m.presenters.indexOf(x.id) >= 0 ? ' checked' : '') + '> ' + esc(x.name) + '</label>';
+          }).join('') + '</div><div class="row" style="margin-top:8px"><button class="btn sm pri" data-a="meetPickSave" data-week="' + m.week + '">저장</button>' +
+          (m.picked ? '<button class="btn sm" data-a="meetPickClear" data-week="' + m.week + '">원래 순서로</button>' : '') +
+          '<button class="btn sm" data-a="meetEdit" data-week="">닫기</button></div></div>';
+      }
+      return '<li style="flex-wrap:wrap"><span class="grow">' + label + '</span>' + ctl + ed + '</li>';
     }).join('') + '</ul>' +
-      '<div class="sub" style="margin-top:8px">기본 요일이 휴일이면 그 주의 마지막 평일로 잡힙니다. 쉬는 주로 지정하면 그 주 발표자부터 모두 한 주씩 뒤로 밀립니다. 발표 순서와 기본 요일은 설정 탭에서 바꿉니다.</div>';
+      '<div class="sub" style="margin-top:8px">기본 요일이 휴일이면 그 주의 마지막 평일로 잡힙니다. 쉬는 주로 지정하면 그 주 발표자부터 모두 한 주씩 뒤로 밀립니다. 발표자를 직접 바꾼 주는 그 주만 바뀌고 뒤 주의 순서는 그대로입니다.</div>';
     h += '</div>';
+    var ord = Core.meetOrder(S);
+    h += '<div class="card"><h2>발표 순서 설정</h2><div class="row">' +
+      '<label class="f">기본 요일<select id="s-meetDay"' + dis + '>' + ['월', '화', '수', '목', '금'].map(function (d, i) { return '<option value="' + (i + 1) + '"' + (+s.meetDay === i + 1 ? ' selected' : '') + '>' + d + '요일</option>'; }).join('') + '</select></label>' +
+      '<label class="f">순서가 시작되는 주 (그 주의 아무 날짜)<input type="date" id="s-meetStart" value="' + esc(s.meetStart || s.startDate) + '"' + dis + '></label>' +
+      (a ? '<button class="btn pri" data-a="saveMeet" style="align-self:flex-end">저장</button>' : '') + '</div>' +
+      '<div class="sub" style="margin:10px 0 4px">발표 순서 (위에서부터 2명씩, 끝나면 처음으로 돌아갑니다)</div><ul class="list">' + ord.map(function (id, i) {
+        return '<li><span style="min-width:22px" class="sub">' + (i + 1) + '</span><span class="grow">' + esc(nameOf(id)) + '</span>' +
+          (a ? '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+            '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="1"' + (i === ord.length - 1 ? ' disabled' : '') + '>▼</button>' : '') + '</li>';
+      }).join('') + '</ul></div>';
     return h;
   }
 
@@ -1076,17 +1128,6 @@ var Core = (function () {
     if (a) h += '<div class="card"><h2>과거 기록 일괄 입력<small>총무</small></h2><div class="sub">앱을 쓰기 전의 내역을 한 줄에 하나씩 적습니다. 지각은 이미 낸 것으로(정산 완료) 기록되고 당번으로 바뀌지 않습니다.</div>' +
       '<textarea id="bulk-t" style="margin-top:8px;min-height:140px" placeholder="지각 2026-12-22 홍길동 2000&#10;방비 2026-12 홍길동&#10;당번 홍길동"></textarea>' +
       '<div class="row" style="margin-top:8px"><button class="btn pri" data-a="bulk">일괄 반영</button></div></div>';
-    var ord = Core.meetOrder(S);
-    h += '<div class="card"><h2>랩미팅</h2><div class="row">' +
-      '<label class="f">기본 요일<select id="s-meetDay"' + dis + '>' + ['월', '화', '수', '목', '금'].map(function (d, i) { return '<option value="' + (i + 1) + '"' + (+s.meetDay === i + 1 ? ' selected' : '') + '>' + d + '요일</option>'; }).join('') + '</select></label>' +
-      '<label class="f">순서가 시작되는 주 (그 주의 아무 날짜)<input type="date" id="s-meetStart" value="' + esc(s.meetStart || s.startDate) + '"' + dis + '></label>' +
-      (a ? '<button class="btn pri" data-a="saveMeet" style="align-self:flex-end">저장</button>' : '') + '</div>' +
-      '<div class="sub" style="margin:10px 0 4px">발표 순서 (위에서부터 2명씩, 끝나면 처음으로 돌아갑니다)</div><ul class="list">' + ord.map(function (id, i) {
-        return '<li><span style="min-width:22px" class="sub">' + (i + 1) + '</span><span class="grow">' + esc(nameOf(id)) + '</span>' +
-          (a ? '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="-1"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
-            '<button class="btn sm" data-a="meetShift" data-id="' + id + '" data-d="1"' + (i === ord.length - 1 ? ' disabled' : '') + '>▼</button>' : '') + '</li>';
-      }).join('') + '</ul></div>';
-
     if (LOCAL) h += '<div class="card"><h2>데이터 (이 초안은 이 브라우저에만 저장됩니다)</h2><div class="row">' +
       '<button class="btn" data-a="export">백업 파일 받기</button><label class="btn">백업 불러오기<input type="file" id="imp-file" accept=".json" hidden></label>' +
       '<button class="btn" data-a="seed">예시 데이터 채우기</button><button class="btn" data-a="reset">전체 초기화</button></div></div>';
@@ -1314,6 +1355,14 @@ var Core = (function () {
       ord[i] = ord[j]; ord[j] = d.id;
       act({ type: 'meetOrder', order: ord });
     },
+    meetEdit: function (d) { editWeek = editWeek === d.week ? '' : (d.week || ''); render(); },
+    meetPickSave: function (d) {
+      var ids = [].slice.call(document.querySelectorAll('.mp-c:checked')).map(function (x) { return x.value; });
+      if (!ids.length) return toast('발표자를 한 명 이상 고르세요.');
+      editWeek = '';
+      act({ type: 'meetPick', week: d.week, ids: ids }, '발표자를 바꿨습니다.');
+    },
+    meetPickClear: function (d) { editWeek = ''; act({ type: 'meetPick', week: d.week, ids: [] }, '원래 순서로 되돌렸습니다.'); },
     meetSkip: function (d) { act({ type: 'meetSkip', week: d.week, skip: !!d.skip }, d.skip ? '쉬는 주로 지정했습니다. 순서가 한 주씩 밀립니다.' : '쉼을 취소했습니다.'); },
     meetMove: function (d) { act({ type: 'meetMove', week: d.week, date: '' }, '기본 날짜로 되돌렸습니다.'); },
     delMember: function (d) {
