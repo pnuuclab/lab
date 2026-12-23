@@ -809,13 +809,13 @@ var m = mem(id);
       var fees = Core.unpaidFees(S, m.id);
       if (fees.length) out.push({ cls: '', text: '미정산 지각비 ' + fees.length + '건: ' + won(fees.reduce(function (s, a) { return s + a.fee; }, 0)) + ' — 당일 정산이 원칙입니다.' });
       var d = Core.pendingDuty(S, m.id);
-      if (d) out.push({ cls: 'warn', text: '당번 예정: ' + weekLabel(d.week) + ' (' + dutyWhy(d) + '). 수행 전에 또 지각하면 지각비가 부과됩니다.' });
+      if (d) out.push({ quiet: true, cls: 'warn', text: '당번 예정: ' + weekLabel(d.week) + ' (' + dutyWhy(d) + '). 수행 전에 또 지각하면 지각비가 부과됩니다.' });
     }
     if (admin() && S.members.length) {
       var un = S.tx.filter(function (t) { return t.amount > 0 && !t.cat; }).length;
       if (un) out.push({ cls: 'info', text: '[총무] 미분류 입금 ' + un + '건 — 장부 탭에서 분류하세요.' });
       var miss = attendees().filter(function (x) { return status(x, c.date).cls === 'miss'; }).length;
-      if (miss) out.push({ cls: 'info', text: '[총무] 오늘 미체크 ' + miss + '명' });
+      if (miss) out.push({ quiet: true, cls: 'info', text: '[총무] 오늘 미체크 ' + miss + '명' });
     }
     return out;
   }
@@ -834,7 +834,7 @@ var m = mem(id);
       $('#me').style.display = 'none';
       $('#mode').textContent = mem(me) ? mem(me).name + (admin() ? ' · 총무' : '') : '구글 시트 연동';
     }
-    var alerts = myAlerts().length;
+    var alerts = myAlerts().filter(function (a) { return !a.quiet; }).length; // 숫자는 돈 관련 할 일만 센다 (당번 예정·미체크 안내는 제외)
     // 설정은 총무에게만 보인다 (구성원이 아직 없을 때는 첫 등록을 위해 보인다)
     var canSet = admin() || !S.members.length;
     if (tab === 'set' && !canSet) tab = 'home';
