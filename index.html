@@ -331,6 +331,74 @@ var Core = (function () {
     hit.forEach(function (a) { a.paid = true; a.paidTx = t.id; });
     return true;
   }
+  /* ---- 거래내역 캡처 반영 계획 ----
+     캡처에서 읽은 거래마다 장부에 어떻게 적을지, 구성원 입금이면 어떤 방비·지각비를 갚는지 정한다.
+     화면의 미리보기와 서버의 실제 반영이 같은 결과를 내도록 이 함수 하나를 같이 쓴다 */
+  function planCapture(st, rows, today) {
+    var cur = today.slice(0, 7), dues = +st.settings.dues, seen = {}, cnt = {}, book = {};
+    var ny = +cur.slice(0, 4), nm = +cur.slice(5, 7) + 1;
+    if (nm > 12) { nm = 1; ny++; }
+    var next = ny + '-' + (nm < 10 ? '0' : '') + nm;
+    st.tx.forEach(function (t) { seen[t.key] = true; });
+    var byDate = function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; };
+    var sum = function (l) { return l.reduce(function (s, o) { return s + o.amount; }, 0); };
+    var names = st.members.filter(function (m) { return m.name; }).slice().sort(function (a, b) { return b.name.length - a.name.length; });
+    function bookOf(m) {
+      if (book[m.id]) return book[m.id];
+      return (book[m.id] = {
+        od: unpaidDues(st, m, cur).map(function (ym) { return { kind: 'dues', month: ym, amount: dues }; }),
+        of: unpaidFees(st, m.id).sort(byDate).map(function (a) { return { kind: 'fee', id: a.id, date: a.date, amount: a.fee }; }),
+        // 이미 납부 처리했지만 장부의 거래와 이어져 있지 않은 기록 (수동 처리·일괄 입력)
+        pd: st.dues.filter(function (d) { return d.memberId === m.id && !d.txId; }).map(function (d) { return { kind: 'dues', month: d.month, amount: dues, already: true }; })
+          .sort(function (a, b) { return a.month < b.month ? -1 : 1; }),
+        pf: st.attendance.filter(function (a) { return a.memberId === m.id && a.result === 'fee' && a.paid && !a.paidTx; }).sort(byDate)
+          .map(function (a) { return { kind: 'fee', id: a.id, date: a.date, amount: a.fee, already: true }; })
+      });
+    }
+    var drop = function (list, picked) { return list.filter(function (o) { return picked.indexOf(o) < 0; }); };
+    var sorted = (rows || []).slice().sort(function (x, y) { return String(x.datetime) < String(y.datetime) ? -1 : String(x.datetime) > String(y.datetime) ? 1 : 0; });
+    var out = sorted.map(function (r) {
+      var amount = Math.round(+r.amount) || 0, desc = String(r.desc || '').trim(), dt = String(r.datetime || '');
+      var base = dt + '|' + amount + '|' + desc.replace(/\s/g, '');
+      cnt[base] = (cnt[base] || 0) + 1;
+      var o = { datetime: dt, amount: amount, balance: Math.round(+r.balance) || 0, desc: desc, key: 'c|' + base + (cnt[base] > 1 ? '|' + cnt[base] : ''), memberId: '', cat: '', links: [], dup: false, skip: false };
+      if (!/^\d{4}-\d{2}-\d{2}/.test(dt) || !amount) { o.skip = true; return o; }
+      if (seen[o.key]) { o.dup = true; return o; }
+      if (amount < 0) { o.cat = 'expense'; return o; }
+      var flat = desc.replace(/\s/g, ''), m = null;
+      names.forEach(function (x) { if (!m && flat.indexOf(x.name.replace(/\s/g, '')) >= 0) m = x; });
+      if (!m) return o;
+      o.memberId = m.id;
+      var b = bookOf(m), pick = null, day = dt.slice(0, 10);
+      var same = b.of.filter(function (x) { return x.amount === amount; })[0];
+      var all = b.od.concat(b.of);
+      if (amount === dues && b.od.length) pick = [b.od[0]];
+      else if (same) pick = [same];
+      else if (all.length && sum(all) === amount) pick = all;
+      else if (b.of.length && sum(b.of) === amount) pick = b.of.slice();
+      else if (amount % dues === 0 && amount / dues <= b.od.length) pick = b.od.slice(0, amount / dues);
+      else if (amount === dues && b.pd.length) pick = [b.pd.filter(function (x) { return x.month === dt.slice(0, 7); })[0] || b.pd[0]];
+      else {
+        var pf = b.pf.filter(function (x) { return x.amount === amount; });
+        var before = pf.filter(function (x) { return x.date <= day; });
+        if (pf.length) pick = [before.length ? before[before.length - 1] : pf[0]];
+        else if (amount === dues && !m.meetOnly && !b.pre && !duesPaid(st, m.id, next)) { pick = [{ kind: 'dues', month: next, amount: dues, prepay: true }]; b.pre = true; }
+      }
+      if (pick) {
+        b.od = drop(b.od, pick); b.of = drop(b.of, pick); b.pd = drop(b.pd, pick); b.pf = drop(b.pf, pick);
+        o.links = pick;
+        o.cat = pick.some(function (x) { return x.kind === 'dues'; }) ? 'dues' : 'late';
+      }
+      return o;
+    });
+    var left = [];
+    st.members.forEach(function (m) {
+      if (!m.active) return;
+      var b = bookOf(m);
+      b.od.concat(b.of).forEach(function (x) { left.push({ memberId: m.id, kind: x.kind, month: x.month || '', date: x.date || '', amount: x.amount }); });
+    });
+    return { rows: out, left: left };
+  }
   function autoMatch(st, t) {
     if (t.amount < 0) { t.cat = 'expense'; return; }
     var text = (t.desc || '') + ' ' + (t.memo || '');
@@ -592,6 +660,35 @@ var Core = (function () {
         st.deposits.push({ key: String(d.key), memberId: String(d.memberId || ''), amount: +d.amount || 0, date: String(d.date || ''), settledOn: ctx.date });
       });
     },
+    /* 거래내역 캡처 반영: 장부에 거래를 적고, 구성원 입금은 방비·지각비 납부로 함께 처리한다 */
+    capture: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var plan = planCapture(st, a.rows || [], ctx.date), added = 0;
+      plan.rows.forEach(function (r) {
+        if (r.skip || r.dup) return;
+        var t = {
+          id: nid(st, 't'), datetime: r.datetime, amount: r.amount, balance: r.balance,
+          kind: r.amount < 0 ? '출금' : '입금', desc: r.desc, memo: '캡처',
+          cat: r.cat, memberId: r.memberId, month: '', key: r.key
+        };
+        r.links.forEach(function (l) {
+          if (l.kind === 'dues') {
+            if (!t.month) t.month = l.month;
+            var ex = st.dues.filter(function (d) { return d.memberId === r.memberId && d.month === l.month; })[0];
+            if (ex) { if (!ex.txId) ex.txId = t.id; }
+            else st.dues.push({ memberId: r.memberId, month: l.month, txId: t.id });
+          } else {
+            st.attendance.forEach(function (x) { if (x.id === l.id) { x.paid = true; x.paidTx = t.id; } });
+          }
+        });
+        st.tx.push(t);
+        added++;
+      });
+      st.tx.sort(function (x, y) { return x.datetime < y.datetime ? -1 : x.datetime > y.datetime ? 1 : 0; });
+      // 잔액을 못 읽은 거래는 바로 앞 거래의 잔액에서 이어 계산한다
+      st.tx.forEach(function (t, i) { if (!t.balance && i > 0 && st.tx[i - 1].balance) t.balance = st.tx[i - 1].balance + t.amount; });
+      st.lastImport = added;
+    },
     importTx: function (st, a, ctx) {
       needAdmin(st, ctx);
       var rows = (a.rows || []).slice().sort(function (x, y) { return x.datetime < y.datetime ? -1 : x.datetime > y.datetime ? 1 : 0; });
@@ -648,7 +745,7 @@ var Core = (function () {
   }
 
   return {
-    EXC: EXC, NUM: NUM, addDays: addDays, mondayOf: mondayOf, meetings: meetings, meetOrder: meetOrder, KR_HOLIDAYS: KR_HOLIDAYS, KR_HOLIDAYS_UNTIL: KR_HOLIDAYS_UNTIL, initState: initState, apply: apply,
+    EXC: EXC, NUM: NUM, addDays: addDays, mondayOf: mondayOf, meetings: meetings, meetOrder: meetOrder, KR_HOLIDAYS: KR_HOLIDAYS, KR_HOLIDAYS_UNTIL: KR_HOLIDAYS_UNTIL, initState: initState, apply: apply, planCapture: planCapture,
     lateInfo: lateInfo, isWorkday: isWorkday, isAdmin: isAdmin,
     pendingDuty: pendingDuty, duesMonths: duesMonths, duesPaid: duesPaid,
     unpaidDues: unpaidDues, unpaidFees: unpaidFees, nextMonth: nextMonth, distance: distance
@@ -1070,17 +1167,10 @@ var m = mem(id);
     var bal = balance(), h = '';
     h += '<div class="card"><div class="sub">방비 통장 잔액' + (S.tx.length ? ' · ' + S.tx[S.tx.length - 1].datetime.slice(0, 10) + ' 기준' : '') + '</div><div class="big">' + (bal == null ? '거래내역 없음' : won(bal)) + '</div></div>';
 
-    h += '<div class="card"><h2>거래내역 캡처로 미납 확인</h2>' +
+    h += '<div class="card"><h2>거래내역 캡처 올리기</h2>' +
       '<div class="row"><input type="file" id="cap-file" accept="image/*"><span class="sub">또는 캡처한 뒤 이 화면에서 Ctrl+V</span></div>' +
-      '<div class="sub" style="margin-top:6px">카카오뱅크 거래내역 화면을 캡처해 올리면, 입금자 이름과 금액을 읽어 미납 방비·미정산 지각비와 대조합니다. 이미지는 이 기기 안에서만 처리됩니다.</div>' +
+      '<div class="sub" style="margin-top:6px">카카오뱅크 거래내역 화면을 캡처해 올리면 거래를 읽어 장부에 기록하고, 구성원 입금은 방비·지각비 납부로 함께 처리한 뒤 남은 미납을 보여 줍니다. 이미 기록한 거래는 건너뜁니다. 이미지는 이 기기 안에서만 처리됩니다.</div>' +
       capHtml() + '</div>';
-
-    if (admin()) h += '<div class="card"><h2>거래내역 파일 올리기 (잔액·월별 결산용)<small>총무</small></h2>' +
-      '<div class="row"><input type="file" id="tx-file" accept=".xlsx,.xls,.csv"></div>' +
-      '<details style="margin-top:8px"><summary class="sub">파일이 안 열리면 엑셀에서 표를 복사해 붙여넣기</summary>' +
-      '<textarea id="tx-paste" placeholder="머리글 행(거래일시, 구분, 거래금액, 거래 후 잔액, 거래구분, 내용, 메모)을 포함해 붙여넣으세요"></textarea>' +
-      '<button class="btn" data-a="paste" style="margin-top:6px">붙여넣은 내용 가져오기</button></details>' +
-      '<div class="sub" style="margin-top:6px">이미 들어온 거래는 건너뜁니다. 입금자 이름이 구성원 이름과 같으면 방비·지각비로 자동 분류됩니다.</div></div>';
 
     var by = {};
     S.tx.forEach(function (t) {
@@ -1093,7 +1183,7 @@ var m = mem(id);
     h += '<div class="card"><h2>월별 결산</h2>' + (yms.length ? '<div class="scroll"><table><tr><th>월</th><th class="num">방비</th><th class="num">지각비</th><th class="num">기타 수입</th><th class="num">지출</th><th class="num">월말 잔액</th></tr>' + yms.map(function (ym) {
       var r = by[ym];
       return '<tr><td>' + ym + '</td><td class="num">' + won(r.dues) + '</td><td class="num">' + won(r.late) + '</td><td class="num">' + won(r.other) + '</td><td class="num">' + won(r.expense) + '</td><td class="num"><b>' + won(r.end) + '</b></td></tr>';
-    }).join('') + '</table></div>' : '<div class="empty">거래내역을 올리면 월별 결산이 만들어집니다.</div>') + '</div>';
+    }).join('') + '</table></div>' : '<div class="empty">거래내역 캡처를 올리면 월별 결산이 만들어집니다.</div>') + '</div>';
 
     var list = S.tx.slice().reverse().slice(0, 150);
     h += '<div class="card"><h2>거래내역<small>최근 ' + list.length + '건</small></h2>' + (list.length ? '<div class="scroll"><table><tr><th>일시</th><th>내용</th><th class="num">금액</th><th>분류</th><th>구성원</th></tr>' + list.map(function (t) {
@@ -1164,44 +1254,6 @@ var m = mem(id);
     return h;
   }
 
-  /* ---- 거래내역 파일 해석 ---- */
-  function loadXLSX() {
-    return new Promise(function (res, rej) {
-      if (window.XLSX) return res();
-      var s = document.createElement('script');
-      s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
-      s.onload = function () { res(); };
-      s.onerror = function () { rej(new Error('엑셀 해석 모듈을 불러오지 못했습니다. 붙여넣기를 이용하세요.')); };
-      document.head.appendChild(s);
-    });
-  }
-  function parseBank(aoa) {
-    var clean = function (c) { return String(c == null ? '' : c).replace(/\s/g, ''); };
-    var hi = -1;
-    aoa.forEach(function (r, i) { if (hi < 0 && r.some(function (c) { return clean(c).indexOf('거래일') === 0; })) hi = i; });
-    if (hi < 0) throw new Error("'거래일시' 머리글을 찾지 못했습니다. 파일 형식을 확인하세요.");
-    var H = aoa[hi].map(clean);
-    var col = function () { var names = [].slice.call(arguments); for (var i = 0; i < H.length; i++) for (var j = 0; j < names.length; j++) if (H[i].indexOf(names[j]) >= 0) return i; return -1; };
-    var cD = col('거래일'), cA = col('거래금액'), cIn = col('입금'), cOut = col('출금'), cB = col('잔액'),
-      cK = H.indexOf('구분'), cDesc = col('내용', '적요', '기재'), cM = col('메모');
-    var num = function (v) { return Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')) || 0; };
-    var rows = [];
-    aoa.slice(hi + 1).forEach(function (r) {
-      var dt = String(r[cD] == null ? '' : r[cD]).trim().replace(/[.\/]/g, '-').replace('T', ' ');
-      if (!/^\d{4}-\d{2}-\d{2}/.test(dt)) return;
-      var kind = cK >= 0 ? String(r[cK] || '') : '';
-      var amount = cA >= 0 ? num(r[cA]) : (cIn >= 0 ? num(r[cIn]) : 0) - (cOut >= 0 ? Math.abs(num(r[cOut])) : 0);
-      if (kind.indexOf('출금') >= 0 && amount > 0) amount = -amount;
-      rows.push({ datetime: dt, amount: amount, balance: cB >= 0 ? num(r[cB]) : 0, kind: kind, desc: cDesc >= 0 ? String(r[cDesc] || '').trim() : '', memo: cM >= 0 ? String(r[cM] || '').trim() : '' });
-    });
-    if (!rows.length) throw new Error('거래 행을 찾지 못했습니다.');
-    return rows;
-  }
-  function importRows(rows) {
-    act({ type: 'importTx', rows: rows }).then(function (ok) {
-      if (ok) toast('거래 ' + rows.length + '건 중 새로 ' + (S.lastImport || 0) + '건을 가져왔습니다.');
-    });
-  }
   /* ---- 거래내역 캡처(이미지) → 글자 인식 → 미납 비교 ---- */
   var cap = { busy: false, text: null };
   function loadScript(src, test) {
@@ -1225,74 +1277,69 @@ var m = mem(id);
     }).then(function (r) { cap = { busy: false, text: r.data.text }; render(); },
       function (e) { cap = { busy: false, text: null }; render(); toast('글자 인식에 실패했습니다: ' + ((e && e.message) || e)); });
   }
-  /* 인식된 글자에서 "구성원 이름 + 입금액" 쌍을 찾는다 */
+  /* 인식된 글자에서 거래(일시·내용·금액·잔액)를 찾는다. 날짜 줄 아래에 "내용 … 금액원", 그 근처에 시각과 "잔액 …원"이 오는 모양을 읽는다 */
   function parseCapture(text) {
-    var out = [], date = '';
-    var lines = String(text || '').split(/\n/).map(function (s) { return s.trim(); }).filter(Boolean);
-    var flats = lines.map(function (s) { return s.replace(/\s/g, ''); });
-    var amtRe = /([\-−–—])?(\d[\d,.]*)원/;
-    var ms = actives().map(function (m) { return { id: m.id, key: m.name.replace(/\s/g, '') }; }).filter(function (m) { return m.key; });
-    var hasName = function (f) { return ms.some(function (m) { return f.indexOf(m.key) >= 0; }); };
-    lines.forEach(function (ln, i) {
-      var dm = ln.match(/\d{4}\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/) || ln.match(/(?:^|[^\d.,])(\d{1,2})\s*[.\/]\s*(\d{1,2})(?![\d,.:]|\s*원)/) || ln.match(/^(\d{2})(\d{2})(?=\s)/); // 마지막은 점이 빠져 읽힌 날짜(1222)
-      if (dm && +dm[1] >= 1 && +dm[1] <= 12 && +dm[2] >= 1 && +dm[2] <= 31) date = p2(+dm[1]) + '.' + p2(+dm[2]);
-      ms.forEach(function (m) {
-        var at = flats[i].indexOf(m.key);
-        if (at < 0) return;
-        var am = null, tm = '';
-        for (var k = 0; k < 3 && i + k < lines.length; k++) {
-          if (k > 0 && hasName(flats[i + k])) break;
-          if (!am) am = (k === 0 ? flats[i].slice(at + m.key.length) : flats[i + k]).match(amtRe);
-          if (!tm) { var t = lines[i + k].match(/(\d{1,2}):(\d{2})/); if (t) tm = p2(+t[1]) + ':' + t[2]; }
-        }
-        if (!am || am[1]) return; // 금액이 없거나 출금(-)이면 제외
-        var amount = +am[2].replace(/\D/g, '');
-        if (amount) out.push({ memberId: m.id, amount: amount, date: date, time: tm, key: [m.id, date, tm, amount].join('|') });
-      });
+    var today = nowCtx().date, out = [], date = '', cur = null, pend = '';
+    var num = function (s) { return +String(s).replace(/\D/g, '') || 0; };
+    var neg = function (s) { return /[\-−–—]/.test(s || ''); };
+    String(text || '').split(/\n/).map(function (s) { return s.trim(); }).filter(Boolean).forEach(function (ln) {
+      var dm = ln.match(/(\d{4})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})/), y = '';
+      if (dm) { y = dm[1]; dm = [dm[0], dm[2], dm[3]]; }
+      else dm = ln.match(/(?:^|[^\d.,:])(\d{1,2})\s*[.\/]\s*(\d{1,2})(?![\d,.:]|\s*원)/) || ln.match(/^(\d{2})(\d{2})(?=\s|$)/) || ln.match(/(\d{1,2})월\s*(\d{1,2})일/); // 세 번째는 점이 빠져 읽힌 날짜(1222)
+      if (dm && +dm[1] >= 1 && +dm[1] <= 12 && +dm[2] >= 1 && +dm[2] <= 31) {
+        var d = (y || today.slice(0, 4)) + '-' + p2(+dm[1]) + '-' + p2(+dm[2]);
+        if (!y && d > today) d = (+today.slice(0, 4) - 1) + d.slice(4); // 연도가 없으면 올해, 미래 날짜가 되면 작년
+        date = d;
+      }
+      var tm = ln.match(/(\d{1,2}):(\d{2})/);
+      // 시각·날짜를 먼저 떼어 낸다 (붙여 읽으면 "10:20 10,000원"이 2010000원이 된다)
+      var flat = ln.replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ').replace(dm ? dm[0] : '\u0000', ' ').replace(/\s/g, '');
+      var bal = flat.match(/잔액([\-−–—]?)(\d[\d,.]*)원?/);
+      var rest = bal ? flat.replace(bal[0], '') : flat;
+      var am = rest.match(/([\-−–—+])?(\d[\d,.]*)원/);
+      var clean = function (s) { return s.replace(/\d{1,2}:\d{2}(:\d{2})?/g, '').replace(/\d{4}[.\-\/]\d{1,2}[.\-\/]\d{1,2}/g, '').replace(/^\d{1,2}[.\/]\d{1,2}\.?/, '').replace(/^[\s|·.,+\-:]+|[\s|·.,+\-:]+$/g, ''); };
+      if (am && num(am[2])) {
+        cur = { date: date, time: tm ? p2(+tm[1]) + ':' + tm[2] : '', desc: clean(rest.slice(0, am.index)) || pend, amount: (neg(am[1]) ? -1 : 1) * num(am[2]), balance: bal ? (neg(bal[1]) ? -1 : 1) * num(bal[2]) : 0 };
+        pend = ''; out.push(cur);
+        return;
+      }
+      if (cur) {
+        if (bal && !cur.balance) cur.balance = (neg(bal[1]) ? -1 : 1) * num(bal[2]);
+        if (tm && !cur.time) cur.time = p2(+tm[1]) + ':' + tm[2];
+      }
+      var txt = clean(rest);
+      if (/[가-힣A-Za-z]{2,}/.test(txt) && !/^\d/.test(txt)) pend = txt; // 금액 없이 내용만 있는 줄: 다음 거래의 내용일 수 있다
     });
-    return out;
-  }
-  /* 찾은 입금을 미납 방비·미정산 지각비와 맞춰 본다 */
-  function reconcile(deps) {
-    var cur = nowCtx().date.slice(0, 7), dues = +S.settings.dues, seen = {}, rows = [], extra = [], dup = 0;
-    (S.deposits || []).forEach(function (d) { seen[d.key] = 1; });
-    var sum = function (l) { return l.reduce(function (s, o) { return s + o.amount; }, 0); };
-    actives().forEach(function (m) {
-      var ob = Core.unpaidDues(S, m, cur).map(function (ym) { return { kind: 'dues', month: ym, amount: dues, label: (+ym.slice(5)) + '월 방비' }; })
-        .concat(Core.unpaidFees(S, m.id).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (a) { return { kind: 'fee', id: a.id, amount: a.fee, label: dayLabel(a.date) + ' 지각비' }; }));
-      deps.filter(function (d) { return d.memberId === m.id; }).forEach(function (d) {
-        if (seen[d.key]) { dup++; return; }
-        var open = ob.filter(function (o) { return !o.dep; });
-        var od = open.filter(function (o) { return o.kind === 'dues'; }), of = open.filter(function (o) { return o.kind === 'fee'; });
-        var same = of.filter(function (o) { return o.amount === d.amount; })[0], pick = null;
-        if (d.amount === dues && od.length) pick = [od[0]];
-        else if (same) pick = [same];
-        else if (open.length && sum(open) === d.amount) pick = open;
-        else if (of.length && sum(of) === d.amount) pick = of;
-        else if (d.amount % dues === 0 && d.amount / dues <= od.length) pick = od.slice(0, d.amount / dues);
-        if (pick) pick.forEach(function (o) { o.dep = d; }); else extra.push({ m: m, d: d });
-      });
-      ob.forEach(function (o) { rows.push({ m: m, o: o }); });
-    });
-    return { rows: rows, extra: extra, dup: dup, found: deps.length };
+    return out.map(function (r) { return { datetime: r.date ? r.date + (r.time ? ' ' + r.time : '') : '', amount: r.amount, balance: r.balance, desc: r.desc }; });
   }
   function capHtml() {
     if (cap.busy) return '<div class="alert info" id="cap-status" style="margin-top:10px">인식 준비 중…</div>';
     if (cap.text == null) return '';
-    var r = reconcile(parseCapture(cap.text)), when = function (d) { return [d.date, d.time].filter(Boolean).join(' ') || '일시 미확인'; };
-    var ok = r.rows.filter(function (x) { return x.o.dep; }), no = r.rows.filter(function (x) { return !x.o.dep; });
-    var h = '<div class="alert ' + (no.length ? '' : 'info') + '" style="margin-top:10px">캡처에서 구성원 입금 ' + r.found + '건을 찾았습니다. ' +
-      (no.length ? '<b>미납 ' + no.length + '건 · ' + won(no.reduce(function (s, x) { return s + x.o.amount; }, 0)) + '</b>' : '<b>미납 없음</b>') +
-      (ok.length ? ' · 입금 확인 ' + ok.length + '건' : '') + (r.dup ? ' · 이미 처리한 입금 ' + r.dup + '건 제외' : '') + '</div>';
-    if (r.rows.length) h += '<div class="scroll"><table><tr><th>이름</th><th>항목</th><th class="num">금액</th><th>캡처 대조 결과</th></tr>' + r.rows.map(function (x) {
-      return '<tr><td>' + esc(x.m.name) + '</td><td>' + esc(x.o.label) + '</td><td class="num">' + won(x.o.amount) + '</td><td>' +
-        (x.o.dep ? '<span class="chip ok">입금 확인 · ' + esc(when(x.o.dep)) + '</span>' : '<span class="chip late">미납</span>') + '</td></tr>';
+    var plan = Core.planCapture(S, parseCapture(cap.text), nowCtx().date);
+    var fresh = plan.rows.filter(function (r) { return !r.dup && !r.skip; }), dup = plan.rows.filter(function (r) { return r.dup; }).length, bad = plan.rows.filter(function (r) { return r.skip; }).length;
+    var paid = 0; fresh.forEach(function (r) { paid += r.links.filter(function (l) { return !l.already; }).length; });
+    var leftSum = plan.left.reduce(function (s, x) { return s + x.amount; }, 0);
+    var what = function (l) { return (l.kind === 'dues' ? (+l.month.slice(5)) + '월 방비' + (l.prepay ? ' (선납)' : '') : dayLabel(l.date) + ' 지각비') + (l.already ? ' · 이미 납부 처리됨' : ''); };
+    var h = '<div class="alert ' + (plan.left.length ? '' : 'info') + '" style="margin-top:10px">거래 ' + plan.rows.length + '건을 읽었습니다. 새로 기록할 거래 ' + fresh.length + '건 · 납부 처리 ' + paid + '건' +
+      (dup ? ' · 이미 장부에 있는 거래 ' + dup + '건 제외' : '') + (bad ? ' · <b>날짜를 못 읽은 거래 ' + bad + '건</b>' : '') + '</div>';
+    if (plan.rows.length) h += '<div class="scroll"><table><tr><th>일시</th><th>내용</th><th class="num">금액</th><th>처리</th></tr>' + plan.rows.map(function (r) {
+      var st;
+      if (r.skip) st = '<span class="chip late">날짜 미확인 · 기록 안 함</span>';
+      else if (r.dup) st = '<span class="chip off">이미 장부에 있음</span>';
+      else if (r.amount < 0) st = '<span class="chip off">지출</span>';
+      else if (r.links.length) st = '<span class="chip ok">' + esc(mem(r.memberId).name) + ' · ' + r.links.map(what).map(esc).join(', ') + '</span>';
+      else st = '<span class="chip miss">' + (r.memberId ? esc(mem(r.memberId).name) + ' · 맞는 미납 항목 없음' : '미분류') + '</span>';
+      return '<tr><td>' + esc(r.datetime || '-') + '</td><td>' + esc(r.desc || '-') + '</td><td class="num">' + won(r.amount) + '</td><td>' + st + '</td></tr>';
     }).join('') + '</table></div>';
-    if (r.extra.length) h += '<div class="sub" style="margin-top:8px">맞는 항목이 없는 입금: ' + r.extra.map(function (x) { return esc(x.m.name) + ' ' + won(x.d.amount) + ' (' + esc(when(x.d)) + ')'; }).join(', ') + '</div>';
-    h += '<div class="row" style="margin-top:10px">' + (admin() && ok.length ? '<button class="btn pri" data-a="capApply">입금 확인된 ' + ok.length + '건 납부 처리</button>' : '') +
+    h += '<div style="margin-top:10px"><b>반영 후 남는 미납' + (plan.left.length ? ' ' + plan.left.length + '건 · ' + won(leftSum) : ' 없음') + '</b></div>';
+    if (plan.left.length) h += '<div class="scroll"><table><tr><th>이름</th><th>항목</th><th class="num">금액</th></tr>' + plan.left.map(function (x) {
+      return '<tr><td>' + esc(mem(x.memberId).name) + '</td><td>' + esc(what(x)) + '</td><td class="num">' + won(x.amount) + '</td></tr>';
+    }).join('') + '</table></div>';
+    h += '<div class="row" style="margin-top:10px">' + (admin() && fresh.length ? '<button class="btn pri" data-a="capApply">장부에 기록하고 납부 처리 (' + fresh.length + '건)</button>' : '') +
       '<button class="btn" data-a="capClear">닫기</button></div>' +
-      '<details style="margin-top:8px"><summary class="sub">인식된 글자 보기·고치기 (이름이나 금액이 잘못 읽혔을 때)</summary>' +
-      '<textarea id="cap-text">' + esc(cap.text) + '</textarea><button class="btn" data-a="capRe" style="margin-top:6px">고친 글자로 다시 비교</button></details>';
+      (admin() ? '' : '<div class="sub" style="margin-top:6px">장부 기록과 납부 처리는 총무가 합니다. 여기서는 확인만 됩니다.</div>') +
+      '<details style="margin-top:8px"><summary class="sub">인식된 글자 보기·고치기 (이름·금액·날짜가 잘못 읽혔을 때)</summary>' +
+      '<textarea id="cap-text">' + esc(cap.text) + '</textarea><button class="btn" data-a="capRe" style="margin-top:6px">고친 글자로 다시 읽기</button></details>';
     return h;
   }
 
@@ -1339,13 +1386,11 @@ var m = mem(id);
     capRe: function () { cap = { busy: false, text: val('cap-text') }; render(); },
     capClear: function () { cap = { busy: false, text: null }; render(); },
     capApply: function () {
-      var r = reconcile(parseCapture(cap.text)), dues = [], fees = [], keys = {};
-      r.rows.forEach(function (x) {
-        if (!x.o.dep) return;
-        if (x.o.kind === 'dues') dues.push({ memberId: x.m.id, month: x.o.month }); else fees.push(x.o.id);
-        keys[x.o.dep.key] = { key: x.o.dep.key, memberId: x.m.id, amount: x.o.dep.amount, date: x.o.dep.date };
+      act({ type: 'capture', rows: parseCapture(cap.text) }).then(function (ok) {
+        if (!ok) return;
+        cap = { busy: false, text: null }; render();
+        toast('거래 ' + (S.lastImport || 0) + '건을 장부에 기록하고 납부 처리했습니다.');
       });
-      act({ type: 'settle', dues: dues, fees: fees, deposits: Object.keys(keys).map(function (k) { return keys[k]; }) }, (dues.length + fees.length) + '건을 납부 처리했습니다.');
     },
     month: function (d) {
       var y = +viewMonth.slice(0, 4), m = +viewMonth.slice(5, 7) + (+d.d);
@@ -1361,9 +1406,6 @@ var m = mem(id);
     addDuty: function () { act({ type: 'addDuty', memberId: val('du-m'), week: val('du-w') }, '당번을 추가했습니다.'); },
     delDuty: function (d) { ask('이 당번을 삭제할까요?', function () { act({ type: 'deleteDuty', id: d.id }, '당번을 삭제했습니다.'); }); },
     dutyDone: function (d) { act({ type: 'dutyDone', id: d.id }, '당번 수행 완료로 처리했습니다.'); },
-    paste: function () {
-      try { importRows(parseBank(val('tx-paste').split(/\r?\n/).map(function (l) { return l.split('\t'); }))); } catch (e) { toast(e.message); }
-    },
     addMember: function () {
       act({ type: 'addMember', name: val('new-name') }, '추가했습니다.').then(function (ok) {
         // 첫 구성원(총무)을 추가한 직후에는 그 사람으로 자동 선택해야 다음 사람을 계속 추가할 수 있다
@@ -1431,14 +1473,6 @@ var m = mem(id);
       act(a).then(function (ok) { if (!ok) render(); });
       return;
     }
-    if (t.id === 'tx-file' && t.files[0]) {
-      var f = t.files[0];
-      loadXLSX().then(function () { return f.arrayBuffer(); }).then(function (buf) {
-        var wb = XLSX.read(buf, { type: 'array' });
-        importRows(parseBank(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' })));
-      }).catch(function (err) { toast(/password|encrypt/i.test(String(err && err.message)) ? '암호가 걸린 파일입니다. 엑셀에서 열어 표를 복사해 붙여넣기 하세요.' : (err.message || '파일을 읽지 못했습니다.')); });
-      return;
-    }
     if (t.id === 'cap-file' && t.files[0]) { runOcr(t.files[0]); return; }
     if (t.dataset.c === 'meetMove') {
       if (!t.value) { render(); return; }
@@ -1496,7 +1530,7 @@ var m = mem(id);
     });
   }
   boot();
-  window.__lab = { state: function () { return S; }, parseBank: parseBank, parseCapture: parseCapture, runOcr: runOcr, cap: function () { return cap; } };
+  window.__lab = { state: function () { return S; }, parseCapture: parseCapture, runOcr: runOcr, cap: function () { return cap; }, setCap: function (t) { cap = { busy: false, text: t }; render(); } };
 })();
 </script>
 </body>
