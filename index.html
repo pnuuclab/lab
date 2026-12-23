@@ -676,11 +676,19 @@ var Core = (function () {
     AKEY = qa || localStorage.getItem('labmgr.akey') || '';
   } catch (e) {}
   if (window.__BOOT) AKEY = window.__BOOT.a || '';
+  var UKEY = '';                           // 개인 코드: 주소의 ?u= 로 받아 이 브라우저에 기억한다. 서버가 이 코드로 본인을 확인한다
+  try {
+    var qu = new URLSearchParams(location.search).get('u');
+    if (qu) { localStorage.setItem('labmgr.u', qu); if (!new URLSearchParams(location.search).get('a')) { localStorage.removeItem('labmgr.akey'); AKEY = ''; } }
+    UKEY = qu || localStorage.getItem('labmgr.u') || '';
+    if (new URLSearchParams(location.search).get('a') && !qu) { localStorage.removeItem('labmgr.u'); UKEY = ''; }
+  } catch (e) {}
   var LOCKED = false;                      // 고정 주소로 들어오면 이름을 바꿀 수 없게 한다
   function linkFor(id) {
     var base = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
-    var m = mem(id);
-    return base + '?me=' + id + (!LOCAL && KEY ? '&k=' + encodeURIComponent(KEY) : '') + (!LOCAL && AKEY && m && m.admin ? '&a=' + encodeURIComponent(AKEY) : '');
+var m = mem(id);
+    if (LOCAL) return base + '?me=' + id;
+    return m && m.token ? base + '?u=' + m.token : '(총무만 볼 수 있습니다)';
   }
   var LS = 'labmgr.state.v1';
   var S = null, me = '', tab = 'home', viewMonth = '', busy = false, editWeek = '';
@@ -722,16 +730,16 @@ var Core = (function () {
   }
   function remote(p) {
     return p.then(function (r) { return r.json(); }, function () { throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.'); })
-      .then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || '서버 오류'); return j.state; });
+      .then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || '서버 오류'); me = j.me || ''; return j.state; });
   }
   var Api = IS_GAS ? {
     load: function () { return gas('apiLoad'); },
     act: function (a) { return gas('apiAct', JSON.stringify({ a: AKEY, action: a })); }
   } : API ? {
     // 쿠키 없이 호출하므로 브라우저의 구글 로그인 상태와 무관하게 동작한다
-    load: function () { return remote(fetch(API + '?api=load&k=' + encodeURIComponent(KEY), { credentials: 'omit' })); },
+    load: function () { return remote(fetch(API + '?api=load&u=' + encodeURIComponent(UKEY) + '&a=' + encodeURIComponent(AKEY), { credentials: 'omit' })); },
     act: function (a) {
-      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: KEY, a: AKEY, action: a }) }));
+      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ u: UKEY, a: AKEY, action: a }) }));
     }
   } : {
     load: function () {
@@ -766,8 +774,7 @@ var Core = (function () {
   function payers() { return actives().filter(function (m) { return !m.meetOnly; }); }                  // 방비 대상
   // 총무 화면은 총무 주소(총무 코드 포함)로 들어온 경우에만 열린다. 총무가 아직 없을 때는 초기 설정을 위해 열린다
   function admin() {
-    if (!Core.isAdmin(S, me)) return false;
-    return LOCAL || !!AKEY || !S.members.some(function (m) { return m.admin && m.active; });
+    return Core.isAdmin(S, me); // 시트 연동에서는 me 를 서버가 개인 코드로 정해 주므로 믿을 수 있다
   }
   function nameOf(id) { var m = mem(id); return m ? m.name : '(삭제됨)'; }
   function status(m, date) {
@@ -823,7 +830,10 @@ var Core = (function () {
     if (me && !mem(me)) me = '';
     $('#mode').textContent = LOCAL ? '이 기기에 저장' : '구글 시트 연동';
     $('#me').innerHTML = '<option value="">내 이름 선택</option>' + memberOptions(me);
-    $('#me').disabled = LOCKED && !!me;
+    if (!LOCAL) { // 개인 주소로만 들어오므로 이름을 고르는 칸은 없다
+      $('#me').style.display = 'none';
+      $('#mode').textContent = mem(me) ? mem(me).name + (admin() ? ' · 총무' : '') : '구글 시트 연동';
+    }
     var alerts = myAlerts().length;
     // 설정은 총무에게만 보인다 (구성원이 아직 없을 때는 첫 등록을 위해 보인다)
     var canSet = admin() || !S.members.length;
@@ -1133,7 +1143,7 @@ var Core = (function () {
     var meM = mem(me);
     if (meM) {
       var base = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
-      h += '<div class="card"><h2>내 이름 고정 주소</h2><div class="sub">이 브라우저에서는 한 번 고른 이름이 계속 기억됩니다. 아래 주소를 즐겨찾기해 두면 브라우저 기록을 지우거나 다른 컴퓨터에서 열어도 항상 ' + esc(meM.name) + ' 님으로 열립니다.</div>' +
+      h += '<div class="card"><h2>내 이름 고정 주소</h2><div class="sub">아래가 ' + esc(meM.name) + ' 님의 개인 주소입니다. 즐겨찾기해 두고, 다른 사람에게 보여 주지 마세요.</div>' +
         '<input readonly onfocus="this.select()" style="width:100%;margin-top:8px" value="' + esc(linkFor(meM.id)) + '"></div>';
     }
     if (a && S.members.length) {
@@ -1474,7 +1484,7 @@ var Core = (function () {
       render();
     }, function (e) {
       $('#main').innerHTML = '<div class="card">데이터를 불러오지 못했습니다: ' + esc(e.message) + '</div>' +
-        (API ? '<div class="card"><h2>접근 코드</h2><div class="sub">총무에게 받은 주소로 열면 자동으로 들어갑니다. 코드만 받았다면 아래에 적으세요.</div>' +
+        (API && false ? '<div class="card"><h2>접근 코드</h2><div class="sub">총무에게 받은 주소로 열면 자동으로 들어갑니다. 코드만 받았다면 아래에 적으세요.</div>' +
           '<div class="row" style="margin-top:8px"><input id="key-in" class="grow" placeholder="접근 코드"><button class="btn pri" id="key-ok">확인</button></div></div>' : '');
       var b = document.getElementById('key-ok');
       if (b) b.onclick = function () {
