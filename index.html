@@ -112,13 +112,15 @@ var Core = (function () {
   function nid(st, p) { st.settings.seq = (+st.settings.seq || 0) + 1; return p + st.settings.seq; }
   function toMin(t) { var p = String(t).split(':'); return (+p[0]) * 60 + (+p[1]); }
   function member(st, id) { for (var i = 0; i < st.members.length; i++) if (st.members[i].id === id) return st.members[i]; return null; }
+  var DENY_ADMIN = false; // 서버가 총무 코드를 확인하지 못한 요청이면 apply 동안 총무 권한을 주지 않는다
   function isAdmin(st, id) {
     var any = st.members.some(function (m) { return m.admin && m.active; });
     if (!any) return true; // 총무가 아직 없으면 누구나 초기 설정 가능
+    if (DENY_ADMIN) return false;
     var m = member(st, id);
     return !!(m && m.admin && m.active);
   }
-  function needAdmin(st, ctx) { if (!isAdmin(st, ctx.actorId)) fail('총무만 할 수 있는 작업입니다.'); }
+  function needAdmin(st, ctx) { if (!isAdmin(st, ctx.actorId)) fail(ctx.noAdmin ? '총무 전용 주소로 열어야 할 수 있는 작업입니다.' : '총무만 할 수 있는 작업입니다.'); }
 
   /* 지각 분과 지각비. 10:01~10:10 → 1,000원 … 10:51~11:00 → 6,000원, 11:01부터 10,000원 고정 */
   function lateInfo(s, time) {
@@ -187,6 +189,7 @@ var Core = (function () {
     return st.dues.some(function (d) { return d.memberId === memberId && d.month === month; });
   }
   function unpaidDues(st, m, upto) {
+    if (m.meetOnly) return []; // 랩미팅만 참여하는 구성원은 방비 대상이 아니다
     return duesMonths(st, m, upto).filter(function (ym) { return !duesPaid(st, m.id, ym); });
   }
   function unpaidFees(st, memberId) {
@@ -224,7 +227,7 @@ var Core = (function () {
   /* ---- 랩미팅: 매주 1회, 순서대로 2명씩 발표. 쉬는 주는 건너뛰고 순서가 한 주씩 밀린다 ---- */
   function listOf(s) { return String(s || '').split(/[\s,]+/).filter(Boolean); }
   function meetOrder(st) {
-    var act = st.members.filter(function (m) { return m.active && !m.remote; }).map(function (m) { return m.id; });
+    var act = st.members.filter(function (m) { return m.active && !m.remote && !m.meetOnly; }).map(function (m) { return m.id; });
     var ord = listOf(st.settings.meetOrder).filter(function (id) { return act.indexOf(id) >= 0; });
     act.forEach(function (id) { if (ord.indexOf(id) < 0) ord.push(id); });
     return ord;
@@ -367,7 +370,7 @@ var Core = (function () {
       var m = member(st, a.id) || fail('구성원을 찾을 수 없습니다.');
       var name = String(a.name || '').trim();
       if (!name) fail('이름을 입력하세요.');
-      m.name = name; m.admin = !!a.admin; m.active = !!a.active; m.remote = !!a.remote;
+      m.name = name; m.admin = !!a.admin; m.active = !!a.active; m.remote = !!a.remote; m.meetOnly = !!a.meetOnly;
       if (a.joined) m.joined = a.joined;
       if (!st.members.some(function (x) { return x.admin && x.active; })) fail('총무는 최소 한 명 있어야 합니다.');
     },
@@ -441,7 +444,7 @@ var Core = (function () {
       var m = member(st, a.memberId);
       if (!m || !m.active) fail('먼저 본인 이름을 선택하세요.');
       if (a.memberId !== ctx.actorId) fail('본인만 출근 체크할 수 있습니다.');
-      if (m.remote) fail('출근 체크 대상이 아닙니다. (방비만 관리하는 구성원)');
+      if (m.remote || m.meetOnly) fail('출근 체크 대상이 아닙니다.');
       var old = findAtt(st, m.id, ctx.date);
       if (old) fail('오늘은 이미 ' + old.time + '에 출근 체크했습니다.');
       var s = st.settings;
@@ -639,7 +642,8 @@ var Core = (function () {
     st.deposits = st.deposits || [];
     var def = initState(ctx.date).settings; // 예전에 저장된 데이터에 없는 새 설정은 기본값으로 채운다
     Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
-    h(st, action, ctx);
+    DENY_ADMIN = !!ctx.noAdmin;
+    try { h(st, action, ctx); } finally { DENY_ADMIN = false; }
     return st;
   }
 
@@ -665,9 +669,18 @@ var Core = (function () {
     KEY = qk || localStorage.getItem('labmgr.key') || '';
   } catch (e) {}
   if (window.__BOOT && window.__BOOT.k) KEY = window.__BOOT.k;
+  var AKEY = '';                           // 총무 코드: 총무 주소의 ?a= 로 받아 이 브라우저에 기억한다
+  try {
+    var qa = new URLSearchParams(location.search).get('a');
+    if (qa) localStorage.setItem('labmgr.akey', qa);
+    AKEY = qa || localStorage.getItem('labmgr.akey') || '';
+  } catch (e) {}
+  if (window.__BOOT) AKEY = window.__BOOT.a || '';
+  var LOCKED = false;                      // 고정 주소로 들어오면 이름을 바꿀 수 없게 한다
   function linkFor(id) {
     var base = (window.__BOOT && window.__BOOT.url) || (location.origin + location.pathname);
-    return base + '?me=' + id + (!LOCAL && KEY ? '&k=' + encodeURIComponent(KEY) : '');
+    var m = mem(id);
+    return base + '?me=' + id + (!LOCAL && KEY ? '&k=' + encodeURIComponent(KEY) : '') + (!LOCAL && AKEY && m && m.admin ? '&a=' + encodeURIComponent(AKEY) : '');
   }
   var LS = 'labmgr.state.v1';
   var S = null, me = '', tab = 'home', viewMonth = '', busy = false, editWeek = '';
@@ -713,12 +726,12 @@ var Core = (function () {
   }
   var Api = IS_GAS ? {
     load: function () { return gas('apiLoad'); },
-    act: function (a) { return gas('apiAct', JSON.stringify(a)); }
+    act: function (a) { return gas('apiAct', JSON.stringify({ a: AKEY, action: a })); }
   } : API ? {
     // 쿠키 없이 호출하므로 브라우저의 구글 로그인 상태와 무관하게 동작한다
     load: function () { return remote(fetch(API + '?api=load&k=' + encodeURIComponent(KEY), { credentials: 'omit' })); },
     act: function (a) {
-      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: KEY, action: a }) }));
+      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ k: KEY, a: AKEY, action: a }) }));
     }
   } : {
     load: function () {
@@ -749,8 +762,13 @@ var Core = (function () {
   /* ---- 조회 헬퍼 ---- */
   function mem(id) { return S.members.filter(function (m) { return m.id === id; })[0] || null; }
   function actives() { return S.members.filter(function (m) { return m.active; }); }
-  function attendees() { return actives().filter(function (m) { return !m.remote; }); } // 출근 체크 대상
-  function admin() { return Core.isAdmin(S, me); }
+  function attendees() { return actives().filter(function (m) { return !m.remote && !m.meetOnly; }); } // 출근 체크 대상
+  function payers() { return actives().filter(function (m) { return !m.meetOnly; }); }                  // 방비 대상
+  // 총무 화면은 총무 주소(총무 코드 포함)로 들어온 경우에만 열린다. 총무가 아직 없을 때는 초기 설정을 위해 열린다
+  function admin() {
+    if (!Core.isAdmin(S, me)) return false;
+    return LOCAL || !!AKEY || !S.members.some(function (m) { return m.admin && m.active; });
+  }
   function nameOf(id) { var m = mem(id); return m ? m.name : '(삭제됨)'; }
   function status(m, date) {
     var c = nowCtx();
@@ -773,7 +791,7 @@ var Core = (function () {
   function balance() { return S.tx.length ? S.tx[S.tx.length - 1].balance : null; }
   function allUnpaidDues() {
     var cur = nowCtx().date.slice(0, 7), out = [];
-    actives().forEach(function (m) { Core.unpaidDues(S, m, cur).forEach(function (ym) { out.push({ m: m, month: ym }); }); });
+    payers().forEach(function (m) { Core.unpaidDues(S, m, cur).forEach(function (ym) { out.push({ m: m, month: ym }); }); });
     return out;
   }
   function myAlerts() {
@@ -805,6 +823,7 @@ var Core = (function () {
     if (me && !mem(me)) me = '';
     $('#mode').textContent = LOCAL ? '이 기기에 저장' : '구글 시트 연동';
     $('#me').innerHTML = '<option value="">내 이름 선택</option>' + memberOptions(me);
+    $('#me').disabled = LOCKED && !!me;
     var alerts = myAlerts().length;
     // 설정은 총무에게만 보인다 (구성원이 아직 없을 때는 첫 등록을 위해 보인다)
     var canSet = admin() || !S.members.length;
@@ -995,7 +1014,7 @@ var Core = (function () {
   }
 
   function vDues() {
-    var c = nowCtx(), cur = c.date.slice(0, 7), ms = actives(), months = [];
+    var c = nowCtx(), cur = c.date.slice(0, 7), ms = payers(), months = [];
     for (var ym = S.settings.startMonth; ym <= cur && months.length < 600; ym = Core.nextMonth(ym)) months.push(ym);
     months = months.slice(-6);
     var h = '<div class="card"><h2>방비 납부 현황<small>월 ' + won(S.settings.dues) + '</small></h2>';
@@ -1089,12 +1108,13 @@ var Core = (function () {
       return '<li><input id="mn-' + m.id + '" value="' + esc(m.name) + '" style="width:110px"' + dis + '>' +
         '<label class="sub"><input type="checkbox" id="ma-' + m.id + '"' + (m.admin ? ' checked' : '') + dis + '> 총무</label>' +
         '<label class="sub"><input type="checkbox" id="mv-' + m.id + '"' + (m.active ? ' checked' : '') + dis + '> 활동 중</label>' +
-        '<label class="sub grow" title="해외 체류 등: 출근 체크·당번·랩미팅 순서에서 빠지고 방비만 관리"><input type="checkbox" id="mr-' + m.id + '"' + (m.remote ? ' checked' : '') + dis + '> 방비만</label>' +
+        '<label class="sub" title="해외 체류 등: 출근 체크·당번·랩미팅 순서에서 빠지고 방비만 관리"><input type="checkbox" id="mr-' + m.id + '"' + (m.remote ? ' checked' : '') + dis + '> 방비만</label>' +
+        '<label class="sub grow" title="학부생 등: 출근 체크·방비·당번 없이 랩미팅 발표자로만 추가할 수 있음"><input type="checkbox" id="mo-' + m.id + '"' + (m.meetOnly ? ' checked' : '') + dis + '> 랩미팅만</label>' +
         (a ? '<button class="btn sm" data-a="saveMember" data-id="' + m.id + '">저장</button>' +
           '<button class="btn sm" style="color:var(--late)" data-a="delMember" data-id="' + m.id + '">삭제</button>' : '') + '</li>';
     }).join('') + '</ul>';
     if (a) h += '<div class="row" style="margin-top:10px"><input id="new-name" placeholder="이름" class="grow"><button class="btn pri" data-a="addMember">구성원 추가</button></div>' +
-      '<div class="sub" style="margin-top:6px">이름은 카카오뱅크 입금자명과 같게 적어야 자동 분류됩니다. 졸업 등으로 빠지는 사람은 "활동 중"을 끄면 기록이 남고, 삭제하면 기록까지 지워집니다. 해외 체류처럼 출근은 안 하지만 방비는 내는 사람은 "방비만"을 켜세요.</div>';
+      '<div class="sub" style="margin-top:6px">이름은 카카오뱅크 입금자명과 같게 적어야 자동 분류됩니다. 졸업 등으로 빠지는 사람은 "활동 중"을 끄면 기록이 남고, 삭제하면 기록까지 지워집니다. 해외 체류처럼 출근은 안 하지만 방비는 내는 사람은 "방비만"을 켜세요. 학부생처럼 출근·방비 없이 랩미팅에만 참여하는 사람은 "랩미팅만"을 켜면, 랩미팅 탭의 "발표자 변경"에서 고를 수 있습니다.</div>';
     else h += '<div class="alert warn" style="margin-top:10px">구성원 추가·수정은 총무만 할 수 있습니다. 오른쪽 위 "내 이름 선택"에서 총무 이름을 고르세요.</div>';
     h += '</div>';
 
@@ -1346,7 +1366,7 @@ var Core = (function () {
       });
     },
     saveMember: function (d) {
-      act({ type: 'updateMember', id: d.id, name: val('mn-' + d.id), admin: document.getElementById('ma-' + d.id).checked, active: document.getElementById('mv-' + d.id).checked, remote: document.getElementById('mr-' + d.id).checked }, '저장했습니다.');
+      act({ type: 'updateMember', id: d.id, name: val('mn-' + d.id), admin: document.getElementById('ma-' + d.id).checked, active: document.getElementById('mv-' + d.id).checked, remote: document.getElementById('mr-' + d.id).checked, meetOnly: document.getElementById('mo-' + d.id).checked }, '저장했습니다.');
     },
     saveMeet: function () { act({ type: 'saveSettings', values: { meetDay: val('s-meetDay'), meetStart: val('s-meetStart') } }, '랩미팅 설정을 저장했습니다.'); },
     meetShift: function (d) {
@@ -1450,7 +1470,7 @@ var Core = (function () {
   function boot() {
     Promise.all([Api.load(), linkedMe()]).then(function (r) {
       S = r[0];
-      if (r[1] && mem(r[1])) { me = r[1]; try { localStorage.setItem('labmgr.me', me); } catch (x) {} }
+      if (r[1] && mem(r[1])) { me = r[1]; LOCKED = !LOCAL; try { localStorage.setItem('labmgr.me', me); } catch (x) {} }
       render();
     }, function (e) {
       $('#main').innerHTML = '<div class="card">데이터를 불러오지 못했습니다: ' + esc(e.message) + '</div>' +
