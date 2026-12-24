@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>연구실 방비·출근 관리</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="연구실">
+<meta name="theme-color" content="#2f6fed">
 <style>
   :root { --bg:#f4f5f7; --card:#fff; --line:#e3e6eb; --text:#1c2330; --sub:#6b7484; --accent:#2f6fed;
     --ok:#1a8f55; --okbg:#e4f6ec; --late:#c9362b; --latebg:#fde9e7; --duty:#9a6200; --dutybg:#fdf1d6;
@@ -748,6 +755,10 @@ var Core = (function () {
       });
     },
     orderStatus: function (st, a, ctx) {
+      if (a.ids && a.ids.length) { // 여러 건을 한 번에 (주문서를 만든 뒤 모두 주문완료로)
+        a.ids.slice(0, 300).forEach(function (id) { H.orderStatus(st, { id: id, status: a.status }, ctx); });
+        return;
+      }
       var m = member(st, ctx.actorId) || fail('구성원만 바꿀 수 있습니다.');
       var o = st.orders.filter(function (x) { return x.id === a.id; })[0] || fail('주문을 찾을 수 없습니다.');
       if (['req', 'ordered', 'received', 'cancel'].indexOf(a.status) < 0) fail('상태를 알 수 없습니다.');
@@ -1339,6 +1350,78 @@ var m = mem(id);
       (info.length ? '<div class="sub">' + info.join(' · ') + '</div>' : '') + (o.note ? '<div class="sub">' + esc(o.note) + '</div>' : '') +
       '<div class="sub">' + esc(who.join(' · ')) + '</div>' + (b ? '<div class="row" style="margin-top:6px;gap:6px">' + b + '</div>' : '') + '</li>';
   }
+  /* ---- 주문서 파일(.xlsx) 만들기: 기존 "○○ 주문_YYMMDD.xlsx" 양식 그대로 ---- */
+  function crc32(b) {
+    var t = crc32.t || (crc32.t = (function () { var a = [], c, n, k; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; a[n] = c >>> 0; } return a; })());
+    var c = 0xFFFFFFFF; for (var i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  // 압축하지 않는 가장 단순한 zip (xlsx 는 zip 안에 xml 이 든 형식)
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], central = [], off = 0;
+    var u16 = function (v) { return [v & 255, (v >>> 8) & 255]; }, u32 = function (v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; };
+    files.forEach(function (f) {
+      var name = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data);
+      var head = [].concat(u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0));
+      parts.push(new Uint8Array([0x50, 0x4B, 3, 4].concat(head)), name, data);
+      central.push(new Uint8Array([0x50, 0x4B, 1, 2].concat(u16(20), head, u16(0), u16(0), u16(0), u32(0), u32(off))), name);
+      off += 30 + name.length + data.length;
+    });
+    var csize = central.reduce(function (s, p) { return s + p.length; }, 0);
+    var end = new Uint8Array([0x50, 0x4B, 5, 6].concat(u16(0), u16(0), u16(files.length), u16(files.length), u32(csize), u32(off), u16(0)));
+    return new Blob(parts.concat(central, [end]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function xlsxBlob(cells, widths) { // cells: { 'B3': 값 | {f: 수식, v: 값} }
+    var x = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ''); };
+    var rows = {}, col = function (r) { return r.replace(/\d+/, ''); }, rowN = function (r) { return +r.replace(/\D+/, ''); };
+    Object.keys(cells).forEach(function (r) { (rows[rowN(r)] = rows[rowN(r)] || []).push(r); });
+    var body = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }).map(function (n) {
+      return '<row r="' + n + '">' + rows[n].sort(function (a, b) { return col(a) < col(b) ? -1 : 1; }).map(function (r) {
+        var v = cells[r];
+        if (v && typeof v === 'object') return '<c r="' + r + '"><f>' + x(v.f) + '</f><v>' + v.v + '</v></c>';
+        if (typeof v === 'number') return '<c r="' + r + '"><v>' + v + '</v></c>';
+        return '<c r="' + r + '" t="inlineStr"><is><t xml:space="preserve">' + x(v) + '</t></is></c>';
+      }).join('') + '</row>';
+    }).join('');
+    var ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    return zipStore([
+      { name: '[Content_Types].xml', text: head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: '_rels/.rels', text: head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', text: head + '<workbook ' + ns + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="주문" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', text: head + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
+      { name: 'xl/worksheets/sheet1.xml', text: head + '<worksheet ' + ns + '><cols>' + widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols><sheetData>' + body + '</sheetData></worksheet>' }
+    ]);
+  }
+  // 업체에 보낼 품명: 예전 주문서에 적었던 원래 품명이 있으면 그것을 쓴다 (묶어 보려고 바꾼 이름 대신)
+  function ordOrigName(o) {
+    var k = ordItemKey(o), hist = (S.orders || []).filter(function (r) { return String(r.id).charAt(0) === 'h' && r.note && ordItemKey(r) === k; })
+      .sort(function (a, b) { return (a.cat === o.cat ? 0 : 1) - (b.cat === o.cat ? 0 : 1) || (a.orderDate < b.orderDate ? 1 : -1); });
+    return hist.length ? hist[0].note : o.name;
+  }
+  function ordReqByVendor() {
+    var g = {}; (S.orders || []).forEach(function (o) { if (o.status === 'req') (g[o.vendor || ''] = g[o.vendor || ''] || []).push(o); });
+    return g;
+  }
+  function ordSheetFile(vendor) {
+    var list = (ordReqByVendor()[vendor] || []).slice().sort(function (a, b) { return a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.reqDate < b.reqDate ? -1 : 1; });
+    if (!list.length) return null;
+    var cells = { B3: '주문요청', D3: '회사명', E3: '이름', F3: 'Cat#', G3: '용량', H3: '단가', I3: '수량', J3: '가격', K3: '비고' }, n = 5;
+    list.forEach(function (o) {
+      var q = /^\d+(\.\d+)?$/.test(String(o.qty).trim()) ? +o.qty : (o.qty || ''), p = +o.price || 0;
+      cells['B' + n] = nameOf(o.reqBy) || ''; cells['E' + n] = ordOrigName(o); cells['F' + n] = o.cat || ''; cells['G' + n] = o.size || '';
+      if (p) cells['H' + n] = p;
+      if (q !== '') cells['I' + n] = q;
+      cells['J' + n] = { f: 'H' + n + '*I' + n, v: typeof q === 'number' ? p * q : 0 };
+      var memo = [o.note, /^https?:\/\//.test(o.link || '') ? o.link : ''].filter(Boolean).join(' ');
+      if (memo) cells['K' + n] = memo;
+      n++;
+    });
+    cells['I' + (n + 1)] = '합계';
+    cells['J' + (n + 1)] = { f: 'SUM(J5:J' + (n - 1) + ')', v: list.reduce(function (s, o) { return s + (/^\d+(\.\d+)?$/.test(String(o.qty).trim()) ? (+o.price || 0) * +o.qty : 0); }, 0) };
+    var d = nowCtx().date;
+    return { blob: xlsxBlob(cells, [3, 10, 3, 12, 70, 16, 12, 11, 8, 12, 30]), name: (vendor || '주문') + (vendor ? ' 주문_' : '_') + d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10) + '.xlsx', ids: list.map(function (o) { return o.id; }) };
+  }
+
   /* 품목별 보기: 같은 품목의 주문을 한 줄로 묶고, 누르면 상세 정보와 주문 내역이 펼쳐진다 */
   function ordItemsHtml(list, q) {
     var today = nowCtx().date, g = {}, keys, uniq = function (a) { return a.filter(function (v, i) { return v && a.indexOf(v) === i; }); };
@@ -1440,6 +1523,13 @@ var m = mem(id);
       '<div class="sub" style="margin-top:6px">아래 품목별 목록에서 "재주문 요청"을 누르면 이전 주문 내용 그대로 요청됩니다. 회사와 품목 이름이 같으면 같은 품목으로 묶이고, 이름이 같아도 회사가 다르면 따로 셉니다.</div></details>';
     h += '<div class="card"><h2>' + ordKind + '<small>주문 ' + list.length + '건</small></h2>' +
       '<div class="row" style="gap:6px;margin-bottom:8px">' + btns([['open', '진행 중 ' + (n('req') + n('ordered'))], ['item', '품목별'], ['list', '전체 내역']], ordView, 'ordView', 'v') + '</div>' +
+      (function () {
+        if (ordView !== 'open' || !mem(me)) return '';
+        var g = ordReqByVendor(), vs = Object.keys(g).sort();
+        if (!vs.length) return '';
+        return '<div style="background:var(--bg);border-radius:8px;padding:8px 10px;margin-bottom:8px"><div class="sub">주문서 파일 만들기 · 업체별로 요청 중인 시약·소모품을 기존 주문서 양식(엑셀)으로 내려받습니다</div><div class="row" style="gap:6px;margin-top:6px">' +
+          vs.map(function (v) { return '<button class="btn sm" data-a="ordSheet" data-v="' + esc(v) + '">' + esc(v || '회사 미지정') + ' ' + g[v].length + '건</button>'; }).join('') + '</div></div>';
+      })() +
       '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목 이름, 회사, Cat. No., 보관 위치, 요청자" style="width:100%">' +
       (ordView === 'item' ? '<div class="row" style="margin:8px 0;gap:6px"><span class="sub">정렬</span>' + btns([['recent', '최근 주문순'], ['count', '주문 횟수순'], ['name', '이름순']], ordSort, 'ordSort', 's') + '</div>' : '') +
       (ordView === 'list' ? '<div class="row" style="margin:8px 0;gap:6px">' + btns([['all', '전체 ' + list.length], ['req', '요청 ' + n('req')], ['ordered', '주문완료 ' + n('ordered')], ['received', '수령완료 ' + n('received')], ['cancel', '취소 ' + n('cancel')]], ordF, 'ordF', 'f') + '</div>' : '') +
@@ -1725,6 +1815,17 @@ var m = mem(id);
     ordKind: function (d) { ordKind = d.k; ordOpen = ''; ordCatF = ''; render(); },
     ordCat: function (d) { ordCatF = d.c; render(); },
     ordOnce: function () { ordOnce = !ordOnce; render(); },
+    ordSheet: function (d) {
+      var f = ordSheetFile(d.v || '');
+      if (!f) return;
+      var a = document.createElement('a'), url = URL.createObjectURL(f.blob);
+      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      window.__lastSheet = f;
+      ask('"' + f.name + '" 파일을 내려받았습니다. 여기에 담긴 ' + f.ids.length + '건을 "주문완료"로 바꿀까요? (업체에 보낸 뒤에 바꿔도 됩니다)', function () {
+        act({ type: 'orderStatus', ids: f.ids, status: 'ordered' }, f.ids.length + '건을 주문완료로 바꿨습니다.');
+      });
+    },
     ordCatSave: function (d) { act({ type: 'setItemCat', key: d.k, cat: val('oc-sel') }, '저장했습니다.'); },
     ordView: function (d) { ordView = d.v; render(); },
     ordSort: function (d) { ordSort = d.s; render(); },
