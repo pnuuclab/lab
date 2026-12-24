@@ -1073,23 +1073,41 @@ var m = mem(id);
   }
 
   /* 휴가·병가·출장·사전통보. home=true: 일정 탭 상단의 등록 양식 + 오늘 이후 목록, false: 출근기록 탭(총무)의 그 달 목록 */
+  var OPEN = {}; // 접었다 펴는 영역의 상태 (다시 그려도 유지)
+  // 같은 사람·같은 사유·같은 메모로 평일이 이어지면 한 줄로 묶는다
+  function excGroups(list) {
+    var next = function (d) { for (var i = 0; i < 15; i++) { d = Core.addDays(d, 1); if (Core.isWorkday(S, d)) return d; } return ''; };
+    var g = [], by = {};
+    list.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (e) {
+      var k = e.memberId + '|' + e.type + '|' + (e.note || ''), cur = by[k];
+      if (cur && next(cur.to) === e.date) { cur.to = e.date; cur.items.push(e); }
+      else g.push(by[k] = { from: e.date, to: e.date, memberId: e.memberId, type: e.type, note: e.note, items: [e] });
+    });
+    return g;
+  }
+  /* 휴가·병가·출장·사전통보. home=true: 일정 탭(접힌 상태가 기본, 펴면 등록 양식 + 오늘 이후 목록), false: 출근기록 탭(총무)의 그 달 목록 */
   function excCard(home) {
-    var c = nowCtx(), h = '<div class="card"><h2>휴가·병가·출장·사전통보' + (home ? ' 등록' : '<small>' + (+viewMonth.slice(5, 7)) + '월 · 등록은 일정 탭에서</small>') + '</h2>';
-    if (home) h += '<div class="row"><label class="f">구성원<select id="ex-m">' + memberOptions(me, !admin()) + '</select></label>' +
+    var c = nowCtx();
+    var groups = excGroups(S.exceptions.filter(function (e) { return home ? e.date >= c.date : e.date.slice(0, 7) === viewMonth; }));
+    if (!home) groups.reverse();
+    var open = !home || OPEN.exc;
+    var h = '<div class="card"><div class="row"><h2 style="margin:0" class="grow">휴가·병가·출장·사전통보<small>' + (home ? '예정 ' + groups.length + '건' : (+viewMonth.slice(5, 7)) + '월 · 등록은 일정 탭에서') + '</small></h2>' +
+      (home ? '<button class="btn sm' + (open ? '' : ' pri') + '" data-a="tog" data-k="exc">' + (open ? '접기' : '등록·목록 보기') + '</button>' : '') + '</div>';
+    if (!open) return h + '</div>';
+    if (home) h += '<div class="row" style="margin-top:10px"><label class="f">구성원<select id="ex-m">' + memberOptions(me, !admin()) + '</select></label>' +
       '<label class="f">날짜 (시작)<input type="date" id="ex-d" value="' + c.date + '"></label>' +
       '<label class="f">끝 날짜 (하루면 비움)<input type="date" id="ex-d2"></label>' +
       '<label class="f">사유<select id="ex-t">' + Object.keys(Core.EXC).map(function (k) { return '<option value="' + k + '">' + Core.EXC[k] + '</option>'; }).join('') + '</select></label>' +
       '<label class="f grow">메모<input id="ex-n" placeholder="선택 사항" style="width:100%"></label>' +
       '<button class="btn pri" data-a="addExc" style="align-self:flex-end">등록</button></div>' +
-      '<details style="margin-top:6px"><summary class="sub">등록 규칙 보기</summary><div class="sub" style="margin-top:4px">사전통보는 전날 자정까지, 휴가·병가·출장은 당일 출근 시간 전까지 본인이 등록할 수 있습니다. 그 이후와 지난 날짜는 총무가 등록합니다. 끝 날짜를 넣으면 그 사이의 평일에 한 번에 등록됩니다(주말·공휴일 제외).</div></details>';
-    var exs = S.exceptions.filter(function (e) { return home ? e.date >= c.date : e.date.slice(0, 7) === viewMonth; })
-      .sort(function (a, b) { return (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) * (home ? 1 : -1); });
-    if (exs.length) h += '<ul class="list" style="margin-top:8px">' + exs.slice(0, home ? 30 : 500).map(function (e) {
-      var can = admin() || (e.memberId === me && e.date > c.date);
-      return '<li><span class="grow">' + dayLabel(e.date) + ' · ' + esc(nameOf(e.memberId)) + ' <span class="chip exc">' + Core.EXC[e.type] + '</span> <span class="sub">' + esc(e.note) + '</span></span>' +
-        (can ? '<button class="btn sm" data-a="delExc" data-id="' + e.id + '">삭제</button>' : '') + '</li>';
+      '<div class="sub" style="margin-top:6px">사전통보는 전날 자정까지, 휴가·병가·출장은 당일 출근 시간 전까지 본인이 등록할 수 있습니다. 그 이후와 지난 날짜는 총무가 등록합니다. 끝 날짜를 넣으면 그 사이의 평일에 한 번에 등록됩니다.</div>';
+    if (groups.length) h += '<ul class="list" style="margin-top:8px">' + groups.slice(0, 200).map(function (g) {
+      var ids = g.items.filter(function (e) { return admin() || (e.memberId === me && e.date > c.date); }).map(function (e) { return e.id; });
+      var n = g.items.length;
+      return '<li><span class="grow">' + dayLabel(g.from) + (n > 1 ? ' ~ ' + dayLabel(g.to) + ' <span class="sub">' + n + '일</span>' : '') + ' · ' + esc(nameOf(g.memberId)) + ' <span class="chip exc">' + Core.EXC[g.type] + '</span> <span class="sub">' + esc(g.note) + '</span></span>' +
+        (ids.length ? '<button class="btn sm" data-a="delExc" data-ids="' + ids.join(',') + '">삭제</button>' : '') + '</li>';
     }).join('') + '</ul>';
-    else if (!home) h += '<div class="empty">이 달에 등록된 사유가 없습니다.</div>';
+    else h += '<div class="empty">' + (home ? '예정된 휴가·병가·출장·사전통보가 없습니다.' : '이 달에 등록된 사유가 없습니다.') + '</div>';
     return h + '</div>';
   }
 
@@ -1164,7 +1182,10 @@ var m = mem(id);
       if (inMonth && items.length) agenda.push('<li><span style="min-width:74px">' + dayLabel(date) + '</span><span class="grow">' + items.join(' ') + '</span></li>');
     }
     h += '</div>';
-    h += agenda.length ? '<ul class="list" style="margin-top:10px">' + agenda.join('') + '</ul>' : '<div class="empty">이 달에 표시할 일정이 없습니다.</div>';
+    // 달력 칸과 같은 내용이라 목록은 접어 둔다
+    h += !agenda.length ? '<div class="empty">이 달에 표시할 일정이 없습니다.</div>'
+      : '<div class="row" style="margin-top:10px"><span class="sub grow">이 달 일정 ' + agenda.length + '일</span><button class="btn sm" data-a="tog" data-k="agenda">' + (OPEN.agenda ? '목록 접기' : '목록으로 보기') + '</button></div>' +
+        (OPEN.agenda ? '<ul class="list" style="margin-top:6px">' + agenda.join('') + '</ul>' : '');
     h += '</div>';
     return h;
   }
@@ -1665,7 +1686,18 @@ var m = mem(id);
       viewMonth = y + '-' + p2(m); render();
     },
     addExc: function () { act({ type: 'addException', memberId: val('ex-m'), date: val('ex-d'), to: val('ex-d2'), reason: val('ex-t'), note: val('ex-n') }, '등록했습니다.'); },
-    delExc: function (d) { act({ type: 'deleteException', id: d.id }, '삭제했습니다.'); },
+    tog: function (d) { OPEN[d.k] = !OPEN[d.k]; render(); },
+    delExc: function (d) {
+      var ids = String(d.ids || d.id || '').split(',').filter(Boolean);
+      var run = function () {
+        var step = function (i) {
+          if (i >= ids.length) { toast('삭제했습니다.'); return; }
+          act({ type: 'deleteException', id: ids[i] }).then(function (ok) { if (ok) step(i + 1); });
+        };
+        step(0);
+      };
+      if (ids.length > 1) ask(ids.length + '일치를 모두 삭제할까요?', run); else run();
+    },
     manual: function () { act({ type: 'manualAttendance', memberId: val('ma-m'), date: val('ma-d'), time: val('ma-t') }, '저장했습니다.'); },
     dues: function (d) { act({ type: 'setDues', memberId: d.m, month: d.month, paid: !!d.paid }); },
     feePaid: function (d) { act({ type: 'setFeePaid', id: d.id, paid: true }, '정산 처리했습니다.'); },
