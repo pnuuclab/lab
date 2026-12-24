@@ -98,14 +98,14 @@ var Core = (function () {
   'use strict';
 
   var EXC = { vacation: '휴가', sick: '병가', trip: '출장', notice: '사전통보' };
-  var NUM = ['seq', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee', 'radius', 'meetDay'];
+  var NUM = ['seq', 'orderReqs', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee', 'radius', 'meetDay'];
   var EDITABLE = ['startTime', 'dues', 'stepMin', 'stepFee', 'capMin', 'capFee',
     'labLat', 'labLng', 'radius', 'startMonth', 'startDate', 'holidays', 'meetDay', 'meetStart'];
 
   function initState(today) {
     return {
       settings: {
-        seq: 0, startTime: '10:00', dues: 10000,
+        seq: 0, orderReqs: 0, startTime: '10:00', dues: 10000,
         stepMin: 10, stepFee: 1000, capMin: 60, capFee: 10000,
         labLat: '', labLng: '', radius: 200,
         startMonth: today.slice(0, 7), startDate: today, holidays: '',
@@ -839,6 +839,8 @@ var Core = (function () {
     Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
     DENY_ADMIN = !!ctx.noAdmin;
     try { h(st, action, ctx); } finally { DENY_ADMIN = false; }
+    // 주문 기록 없이도 '주문 대기 N건' 안내를 띄울 수 있게 건수를 설정에 적어 둔다 (주문 기록을 읽지 않은 호출에서는 건드리지 않는다)
+    if (!ctx.light) st.settings.orderReqs = st.orders.filter(function (o) { return o.status === 'req'; }).length;
     return st;
   }
 
@@ -951,12 +953,31 @@ var m = mem(id);
       } catch (e) { return Promise.reject(e); }
     }
   };
+  // 서버는 주문과 무관한 응답에 주문 기록을 싣지 않는다. 그때는 이미 받아 둔 것을 이어 쓴다
+  function keepOrders(st) {
+    if (st && st.orders === undefined && S && S.orders !== undefined) { st.orders = S.orders; st.itemMeta = S.itemMeta; }
+    return st;
+  }
+  var ordBusy = false;
+  function loadOrders() { // 주문 탭을 열 때마다 최신 주문 기록을 받아 온다
+    if (IS_GAS || !API || ordBusy) return;
+    ordBusy = true;
+    fetch(API + '?api=orders&u=' + encodeURIComponent(UKEY) + '&a=' + encodeURIComponent(AKEY), { credentials: 'omit' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        ordBusy = false;
+        if (!j || !j.ok) throw new Error((j && j.error) || '서버 오류');
+        var typing = document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.value;
+        S.orders = j.orders || []; S.itemMeta = j.itemMeta || [];
+        if (tab === 'ord' && !busy && !typing) render();
+      }).catch(function (e) { ordBusy = false; if (S && S.orders === undefined) toast('주문 기록을 불러오지 못했습니다. ' + (e.message || '')); });
+  }
   function act(action, okMsg) {
     if (busy) return Promise.resolve(false);
     busy = true;
     action.actorId = me;
     return Api.act(action).then(function (st) {
-      busy = false; S = st; render();
+      busy = false; S = keepOrders(st); render();
       if (okMsg) toast(okMsg);
       return true;
     }, function (e) { busy = false; toast(e.message || String(e)); return false; });
@@ -1006,7 +1027,7 @@ var m = mem(id);
       var d = Core.pendingDuty(S, m.id);
       if (d) out.push({ quiet: true, cls: 'warn', text: '당번 예정: ' + weekLabel(d.week) + ' (' + dutyWhy(d) + '). 수행 전에 또 지각하면 지각비가 부과됩니다.' });
     }
-    var reqs = (S.orders || []).filter(function (o) { return o.status === 'req'; }).length;
+    var reqs = S.orders ? S.orders.filter(function (o) { return o.status === 'req'; }).length : (+S.settings.orderReqs || 0);
     if (reqs) out.push({ quiet: true, cls: 'info', text: '물품 주문 요청 ' + reqs + '건이 주문을 기다립니다 — 주문 탭' });
     if (admin() && S.members.length) {
       var un = S.tx.filter(function (t) { return t.amount > 0 && !t.cat; }).length;
@@ -1503,6 +1524,7 @@ var m = mem(id);
     return (rows.length > 200 ? '<div class="sub" style="margin-bottom:6px">' + rows.length + '건 중 최근 200건 (검색으로 좁혀 보세요)</div>' : '') + '<ul class="list">' + rows.slice(0, 200).map(ordRowHtml).join('') + '</ul>';
   }
   function vOrders() {
+    if (S.orders === undefined) return '<div class="card"><div class="empty">주문 기록을 불러오는 중입니다…</div></div>';
     var all = S.orders || [], list = ordOfKind(), h = '', n = function (s) { return list.filter(function (o) { return o.status === s; }).length; };
     var kinds = ORD_KINDS.filter(function (k) { return k !== '기타' || all.some(function (o) { return ORD_KINDS.indexOf(o.kind) < 0 || o.kind === '기타'; }); });
     var btns = function (items, cur, a, attr) { return items.map(function (x) { return '<button class="btn sm' + (cur === x[0] ? ' pri' : '') + '" data-a="' + a + '" data-' + attr + '="' + x[0] + '">' + x[1] + '</button>'; }).join(''); };
@@ -1786,7 +1808,7 @@ var m = mem(id);
   /* ---- 이벤트 ---- */
   var val = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
   var A = {
-    tab: function (d) { tab = d.t; render(); window.scrollTo(0, 0); },
+    tab: function (d) { tab = d.t; if (tab === 'ord') loadOrders(); render(); window.scrollTo(0, 0); },
     seed: function () { if (!S.members.length) seed(); else ask('지금 데이터를 지우고 예시 데이터로 바꿀까요?', seed); },
     checkin: function () { act({ type: 'checkIn', memberId: me }, '출근 체크했습니다.'); },
     capRe: function () { cap = { busy: false, text: val('cap-text') }; render(); },
