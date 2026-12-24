@@ -104,7 +104,7 @@ var Core = (function () {
         startMonth: today.slice(0, 7), startDate: today, holidays: '',
         meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: '', meetPicks: ''
       },
-      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: [], orders: [], itemMeta: [], itemNotes: []
+      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: [], orders: [], itemMeta: []
     };
   }
 
@@ -768,25 +768,6 @@ var Core = (function () {
       st.itemMeta = st.itemMeta.filter(function (x) { return x.key !== key; });
       if (cat) st.itemMeta.push({ key: key, cat: cat });
     },
-    /* 품목에 남기는 메모·요청 (예: 시약장이 틀렸으니 옮겨 달라). 구성원 누구나 남기고 누구나 처리 완료로 바꿀 수 있다 */
-    addItemNote: function (st, a, ctx) {
-      member(st, ctx.actorId) || fail('구성원만 남길 수 있습니다.');
-      var text = String(a.text || '').trim().slice(0, 300), key = String(a.key || '').slice(0, 300);
-      if (!key) fail('품목을 찾을 수 없습니다.');
-      if (!text) fail('메모 내용을 적어 주세요.');
-      st.itemNotes.push({ id: nid(st, 'n'), key: key, kind: String(a.kind || '').slice(0, 20), name: String(a.name || '').slice(0, 160), text: text, by: ctx.actorId, date: ctx.date, done: false, doneBy: '', doneDate: '' });
-    },
-    doneItemNote: function (st, a, ctx) {
-      member(st, ctx.actorId) || fail('구성원만 바꿀 수 있습니다.');
-      var n = st.itemNotes.filter(function (x) { return x.id === a.id; })[0] || fail('메모를 찾을 수 없습니다.');
-      n.done = !!a.done; n.doneBy = n.done ? ctx.actorId : ''; n.doneDate = n.done ? ctx.date : '';
-    },
-    deleteItemNote: function (st, a, ctx) {
-      var n = st.itemNotes.filter(function (x) { return x.id === a.id; })[0];
-      if (!n) return;
-      if (!isAdmin(st, ctx.actorId) && n.by !== ctx.actorId) fail('남긴 사람이나 총무만 지울 수 있습니다.');
-      st.itemNotes = st.itemNotes.filter(function (x) { return x.id !== a.id; });
-    },
     deleteOrder: function (st, a, ctx) {
       var o = st.orders.filter(function (x) { return x.id === a.id; })[0];
       if (!o) return;
@@ -843,7 +824,6 @@ var Core = (function () {
     st.deposits = st.deposits || [];
     st.orders = st.orders || [];
     st.itemMeta = st.itemMeta || [];
-    st.itemNotes = st.itemNotes || [];
     var def = initState(ctx.date).settings; // 예전에 저장된 데이터에 없는 새 설정은 기본값으로 채운다
     Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
     DENY_ADMIN = !!ctx.noAdmin;
@@ -1017,8 +997,6 @@ var m = mem(id);
     }
     var reqs = (S.orders || []).filter(function (o) { return o.status === 'req'; }).length;
     if (reqs) out.push({ quiet: true, cls: 'info', text: '물품 주문 요청 ' + reqs + '건이 주문을 기다립니다 — 주문 탭' });
-    var memos = (S.itemNotes || []).filter(function (n) { return !n.done; }).length;
-    if (memos) out.push({ quiet: true, cls: 'info', text: '시약·소모품 메모·요청 ' + memos + '건이 처리를 기다립니다 — 주문 탭' });
     if (admin() && S.members.length) {
       var un = S.tx.filter(function (t) { return t.amount > 0 && !t.cat; }).length;
       if (un) out.push({ cls: 'info', text: '[총무] 미분류 입금 ' + un + '건 — 장부 탭에서 분류하세요.' });
@@ -1339,14 +1317,6 @@ var m = mem(id);
   }
   function ordCatNames() { return ordKind === '시약' ? REAG_CATS : ORD_CATS.map(function (c) { return c[0]; }).concat(['기타']); }
   var ordCatF = '', ordOnce = false;
-  function openNotes(kind) { return (S.itemNotes || []).filter(function (n) { return !n.done && (!kind || n.kind === kind); }); }
-  function noteLine(n, withName) {
-    var can = admin() || n.by === me;
-    return '<li style="flex-wrap:wrap"><span class="grow">' + (withName ? '<b>' + esc(n.name) + '</b> · ' : '') + esc(n.text) + ' <span class="sub">' + esc(nameOf(n.by)) + ' ' + md(n.date) +
-      (n.done ? ' · 처리 ' + esc(nameOf(n.doneBy)) + ' ' + md(n.doneDate) : '') + '</span></span>' +
-      (mem(me) ? '<button class="btn sm' + (n.done ? '' : ' pri') + '" data-a="noteDone" data-id="' + n.id + '" data-done="' + (n.done ? '' : '1') + '">' + (n.done ? '다시 열기' : '처리 완료') + '</button>' : '') +
-      (can ? '<button class="btn sm" data-a="noteDel" data-id="' + n.id + '">삭제</button>' : '') + '</li>';
-  }
   function dayDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5); }
   function ordMatch(o, q) { return !q || ordKey([o.name, o.vendor, o.cat, o.size, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0; }
   function ordOfKind() { return (S.orders || []).filter(function (o) { return (ORD_KINDS.indexOf(o.kind) < 0 ? '기타' : o.kind) === ordKind; }); }
@@ -1413,7 +1383,7 @@ var m = mem(id);
       var x = g[k], o = x.rep, due = x.n >= 3 && x.avg >= 14 && x.since > x.avg && x.since <= x.avg * 3, open = ordOpen === k;
       var h = '<li style="display:block"><div class="row" data-a="ordOpen" data-k="' + esc(k) + '" style="gap:6px;cursor:pointer;flex-wrap:nowrap">' +
         '<span class="grow" style="min-width:0">' + (open ? '<b>' + esc(o.name) + '</b>' : esc(o.name)) +
-        (x.open.length ? ' <span class="chip late">요청 중</span>' : '') + (openNotes().some(function (n) { return n.key === k; }) ? ' <span class="chip late">메모</span>' : '') + (due ? ' <span class="chip duty">재주문 시기</span>' : '') + '</span>' +
+        (x.open.length ? ' <span class="chip late">요청 중</span>' : '') + (due ? ' <span class="chip duty">재주문 시기</span>' : '') + '</span>' +
         '<span class="sub" style="white-space:nowrap">' + (x.n ? x.n + '회 · ' + x.last.slice(2, 7).replace('-', '.') : '주문 전') + ' ' + (open ? '▲' : '▼') + '</span></div>';
       if (!open) return h + '</li>';
       var cats = uniq(x.all.map(function (r) { return r.cat; })), sizes = uniq(x.all.map(function (r) { return r.size; })), priced = x.all.filter(function (r) { return r.price; })[0];
@@ -1432,12 +1402,6 @@ var m = mem(id);
         return '<tr><td class="sub" style="padding:2px 12px 2px 0;white-space:nowrap">' + r[0] + '</td><td style="padding:2px 0">' + r[1] + '</td></tr>';
       }).join('') + '</table>' +
         (mem(me) ? '<div class="row" style="margin-top:8px"><button class="btn sm pri" data-a="ordRe" data-id="' + o.id + '">재주문 요청</button></div>' : '') +
-        (function () {
-          var ns = (S.itemNotes || []).filter(function (n) { return n.key === k; }).sort(function (a, b) { return a.done === b.done ? (a.date < b.date ? 1 : -1) : a.done ? 1 : -1; });
-          return '<div class="sub" style="margin-top:10px">메모·요청 (예: 시약장이 틀렸어요, 다른 곳으로 옮겨 주세요)</div>' +
-            (ns.length ? '<ul class="list">' + ns.slice(0, 20).map(function (n) { return noteLine(n, false); }).join('') + '</ul>' : '') +
-            (mem(me) ? '<div class="row" style="margin-top:4px"><input id="on-text" class="grow" placeholder="메모나 요청을 적어 주세요" style="min-width:0"><button class="btn sm" data-a="noteAdd" data-k="' + esc(k) + '" data-n="' + esc(o.name) + '">남기기</button></div>' : '');
-        })() +
         '<div class="sub" style="margin-top:8px">주문 내역 ' + x.all.length + '건</div><div class="scroll" style="margin-top:4px;max-height:260px;overflow:auto"><table><tr><th>주문일</th><th>수량</th><th class="num">단가</th><th>Cat. No.</th><th>용량</th><th>주문 당시 품명·메모</th></tr>' + x.all.map(function (r) {
           return '<tr><td style="white-space:nowrap">' + esc(r.orderDate || r.reqDate) + (r.status === 'req' ? ' <span class="chip late">요청</span>' : r.status === 'ordered' ? ' <span class="chip duty">주문완료</span>' : '') + '</td><td>' + esc(r.qty) + '</td><td class="num">' + (r.price ? won(r.price) : '-') + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.size) + '</td><td class="sub">' + esc(r.note) + '</td></tr>';
         }).join('') + '</table></div></div>';
@@ -1460,7 +1424,7 @@ var m = mem(id);
     var kinds = ORD_KINDS.filter(function (k) { return k !== '기타' || all.some(function (o) { return ORD_KINDS.indexOf(o.kind) < 0 || o.kind === '기타'; }); });
     var btns = function (items, cur, a, attr) { return items.map(function (x) { return '<button class="btn sm' + (cur === x[0] ? ' pri' : '') + '" data-a="' + a + '" data-' + attr + '="' + x[0] + '">' + x[1] + '</button>'; }).join(''); };
     h += '<div class="row" style="gap:6px;margin-bottom:10px">' + kinds.map(function (k) {
-      return '<button class="btn' + (ordKind === k ? ' pri' : '') + '" data-a="ordKind" data-k="' + k + '">' + k + (openNotes(k).length ? ' <span class="dot">' + openNotes(k).length + '</span>' : '') + '</button>';
+      return '<button class="btn' + (ordKind === k ? ' pri' : '') + '" data-a="ordKind" data-k="' + k + '">' + k + '</button>';
     }).join('') + '</div>';
     if (mem(me)) h += '<details class="card"><summary><b>' + ordKind + ' 주문 요청하기</b></summary><div class="row" style="margin-top:8px">' +
       '<label class="f grow">품목 이름<input id="ord-n" placeholder="예: Ethyl alcohol, anhydrous, 99.9%" style="width:100%"></label>' +
@@ -1474,8 +1438,6 @@ var m = mem(id);
       '<div class="row" style="margin-top:6px"><label class="f grow">메모<input id="ord-m" placeholder="용도, 급한 정도 등" style="width:100%"></label>' +
       '<button class="btn pri" data-a="addOrder" style="align-self:flex-end">요청</button></div>' +
       '<div class="sub" style="margin-top:6px">아래 품목별 목록에서 "재주문 요청"을 누르면 이전 주문 내용 그대로 요청됩니다. 회사와 품목 이름이 같으면 같은 품목으로 묶이고, 이름이 같아도 회사가 다르면 따로 셉니다.</div></details>';
-    var on = openNotes(ordKind);
-    if (on.length) h += '<div class="card"><h2>처리할 메모·요청<small>' + on.length + '건</small></h2><ul class="list">' + on.map(function (n) { return noteLine(n, true); }).join('') + '</ul></div>';
     h += '<div class="card"><h2>' + ordKind + '<small>주문 ' + list.length + '건</small></h2>' +
       '<div class="row" style="gap:6px;margin-bottom:8px">' + btns([['open', '진행 중 ' + (n('req') + n('ordered'))], ['item', '품목별'], ['list', '전체 내역']], ordView, 'ordView', 'v') + '</div>' +
       '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목 이름, 회사, Cat. No., 보관 위치, 요청자" style="width:100%">' +
@@ -1763,9 +1725,6 @@ var m = mem(id);
     ordKind: function (d) { ordKind = d.k; ordOpen = ''; ordCatF = ''; render(); },
     ordCat: function (d) { ordCatF = d.c; render(); },
     ordOnce: function () { ordOnce = !ordOnce; render(); },
-    noteAdd: function (d) { act({ type: 'addItemNote', key: d.k, name: d.n, kind: ordKind, text: val('on-text') }, '메모를 남겼습니다.'); },
-    noteDone: function (d) { act({ type: 'doneItemNote', id: d.id, done: !!d.done }, d.done ? '처리 완료로 바꿨습니다.' : '다시 열었습니다.'); },
-    noteDel: function (d) { ask('이 메모를 지울까요?', function () { act({ type: 'deleteItemNote', id: d.id }, '지웠습니다.'); }); },
     ordCatSave: function (d) { act({ type: 'setItemCat', key: d.k, cat: val('oc-sel') }, '저장했습니다.'); },
     ordView: function (d) { ordView = d.v; render(); },
     ordSort: function (d) { ordSort = d.s; render(); },
