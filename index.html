@@ -1143,14 +1143,16 @@ var m = mem(id);
     if (!viewMonth) viewMonth = c.date.slice(0, 7);
     var y = +viewMonth.slice(0, 4), mo = +viewMonth.slice(5, 7);
     var first = viewMonth + '-01', lastDay = viewMonth + '-' + p2(new Date(Date.UTC(y, mo, 0)).getUTCDate());
-    var gridStart = Core.mondayOf(first), lastWeek = Core.mondayOf(lastDay);
+    // 달력은 일요일부터 시작한다 (당번·랩미팅의 주 단위는 그대로 월요일 시작)
+    var sunOf = function (d) { return new Date(d + 'T00:00:00Z').getUTCDay() === 0 ? d : Core.addDays(Core.mondayOf(d), -1); };
+    var gridStart = sunOf(first), gridEnd = Core.addDays(sunOf(lastDay), 6), lastWeek = Core.mondayOf(gridEnd);
     var meetBy = {}, dutyBy = {};
-    Core.meetings(S, lastWeek).forEach(function (m) { if (m.week >= gridStart) meetBy[m.date || Core.addDays(m.week, 4)] = m; });
+    Core.meetings(S, lastWeek).forEach(function (m) { if (m.week >= Core.addDays(gridStart, -6)) meetBy[m.date || Core.addDays(m.week, 4)] = m; });
     S.duties.forEach(function (d) { if (d.week) dutyBy[d.week] = d; });
     var h = '<div class="card"><div class="row"><button class="btn sm" data-a="month" data-d="-1">◀</button><h2 style="margin:0" class="grow">' + y + '년 ' + mo + '월</h2><button class="btn sm" data-a="month" data-d="1">▶</button></div>';
-    h += '<div class="cal">' + ['월', '화', '수', '목', '금', '토', '일'].map(function (d) { return '<div class="cal-h">' + d + '</div>'; }).join('');
+    h += '<div class="cal">' + ['일', '월', '화', '수', '목', '금', '토'].map(function (d) { return '<div class="cal-h">' + d + '</div>'; }).join('');
     var agenda = [];
-    for (var date = gridStart; date <= Core.addDays(lastWeek, 6); date = Core.addDays(date, 1)) {
+    for (var date = gridStart; date <= gridEnd; date = Core.addDays(date, 1)) {
       var inMonth = date.slice(0, 7) === viewMonth, work = Core.isWorkday(S, date), items = [], hol = Core.KR_HOLIDAYS[date];
       if (hol) items.push('<span class="ev ev-hol">' + esc(hol) + '</span>');
       var m = meetBy[date];
