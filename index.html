@@ -85,7 +85,7 @@
   <span class="mode" id="mode"></span>
   <select id="me" aria-label="내 이름"></select>
 </div></header>
-<main id="main"><div class="empty">불러오는 중…</div></main>
+<main id="main"><div class="empty" style="padding:48px 16px;font-size:16px">불러오는 중…<div class="sub" style="margin-top:8px">처음 열 때는 몇 초 걸립니다</div></div></main>
 <nav><div id="nav"></div></nav>
 <div id="toast"></div>
 
@@ -986,13 +986,20 @@ var m = mem(id);
     try { var c = JSON.parse(localStorage.getItem(CK)); return c && c.state && c.state.members && c.state.settings ? c : null; } catch (x) { return null; }
   }
   function isTyping() { var e = document.activeElement; return !!(e && /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && e.value); }
-  function saving(on) {
-    var e = document.getElementById('saving');
-    if (!on) { if (e) e.remove(); return; }
-    if (e) return;
-    e = document.createElement('div'); e.id = 'saving'; e.textContent = '저장 중…';
-    e.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(17,24,39,.85);color:#fff;font-size:12px;padding:5px 12px;border-radius:999px;z-index:900';
-    document.body.appendChild(e);
+  /* 화면 위쪽의 진행 표시: 저장 중인지, 새 내용을 받는 중인지 항상 보이게 한다 */
+  var WORK = { save: false, sync: false };
+  function saving(on, kind) {
+    WORK[kind || 'save'] = !!on;
+    var e = document.getElementById('saving'), text = WORK.save ? '저장 중…' : WORK.sync ? '최신 내용 확인 중…' : '';
+    if (!text) { if (e) e.remove(); return; }
+    if (!e) {
+      e = document.createElement('div'); e.id = 'saving';
+      e.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);background:#111827;color:#fff;font-size:14px;font-weight:600;padding:8px 16px;border-radius:999px;z-index:900;display:flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(0,0,0,.25);white-space:nowrap';
+      e.innerHTML = '<span style="width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .8s linear infinite"></span><span id="saving-t"></span>';
+      if (!document.getElementById('spin-css')) { var s = document.createElement('style'); s.id = 'spin-css'; s.textContent = '@keyframes spin{to{transform:rotate(360deg)}}'; document.head.appendChild(s); }
+      document.body.appendChild(e);
+    }
+    e.querySelector('#saving-t').textContent = text;
   }
   /* 출근 체크: 누르는 즉시 화면에 반영하고 저장은 뒤에서 한다. 기록되는 시각은 서버가 받은 시각이며, 저장에 실패하면 되돌리고 알린다 */
   function doCheckin() {
@@ -1016,13 +1023,13 @@ var m = mem(id);
   }
   function act(action, okMsg) {
     if (busy) return Promise.resolve(false);
-    busy = true;
+    busy = true; saving(true);
     action.actorId = me;
     return Api.act(action).then(function (st) {
-      busy = false; S = keepOrders(st); saveCache(); render();
+      busy = false; saving(false); S = keepOrders(st); saveCache(); render();
       if (okMsg) toast(okMsg);
       return true;
-    }, function (e) { busy = false; toast(e.message || String(e)); return false; });
+    }, function (e) { busy = false; saving(false); toast(e.message || String(e)); return false; });
   }
 
   /* ---- 조회 헬퍼 ---- */
@@ -2039,14 +2046,16 @@ var m = mem(id);
   }
   function boot() {
     var cached = readCache();
-    if (cached) { S = cached.state; me = cached.me || ''; render(); } // 지난번 화면을 먼저 보여 주고, 아래에서 받은 새 내용으로 바꾼다
+    if (cached) { S = cached.state; me = cached.me || ''; render(); saving(true, 'sync'); } // 지난번 화면을 먼저 보여 주고, 아래에서 받은 새 내용으로 바꾼다
     Promise.all([Api.load(), linkedMe()]).then(function (r) {
+      saving(false, 'sync');
       if (busy) return; // 그 사이 누른 동작이 저장되는 중이면, 그 응답이 최신 내용을 가져온다
       S = keepOrders(r[0]);
       if (r[1] && mem(r[1])) { me = r[1]; LOCKED = !LOCAL; try { localStorage.setItem('labmgr.me', me); } catch (x) {} }
       saveCache();
       if (!(cached && isTyping())) render();
     }, function (e) {
+      saving(false, 'sync');
       if (cached && /^서버에 연결/.test(e.message || '')) { toast('서버에 연결하지 못해 지난번 내용을 보여 드립니다.'); return; }
       if (cached) { try { localStorage.removeItem(CK); } catch (x) {} S = null; }
       $('#main').innerHTML = '<div class="card">데이터를 불러오지 못했습니다: ' + esc(e.message) + '</div>' +
