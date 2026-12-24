@@ -1406,12 +1406,12 @@ var m = mem(id);
         '<label class="sub"><input type="checkbox" id="ma-' + m.id + '"' + (m.admin ? ' checked' : '') + dis + '> 총무</label>' +
         '<label class="sub"><input type="checkbox" id="mv-' + m.id + '"' + (m.active ? ' checked' : '') + dis + '> 활동 중</label>' +
         '<label class="sub" title="해외 체류 등: 출근 체크·당번·랩미팅 순서에서 빠지고 방비만 관리"><input type="checkbox" id="mr-' + m.id + '"' + (m.remote ? ' checked' : '') + dis + '> 방비만</label>' +
-        '<label class="sub grow" title="학부생 등: 출근 체크·방비·당번 없이 랩미팅 발표자로만 추가할 수 있음"><input type="checkbox" id="mo-' + m.id + '"' + (m.meetOnly ? ' checked' : '') + dis + '> 랩미팅만</label>' +
+        '<label class="sub grow" title="학부연구생·사무원 등: 출근 체크·방비·당번 없이 일정·랩미팅·주문만 이용"><input type="checkbox" id="mo-' + m.id + '"' + (m.meetOnly ? ' checked' : '') + dis + '> 출근·방비 제외</label>' +
         (a ? '<button class="btn sm" data-a="saveMember" data-id="' + m.id + '">저장</button>' +
           '<button class="btn sm" style="color:var(--late)" data-a="delMember" data-id="' + m.id + '">삭제</button>' : '') + '</li>';
     }).join('') + '</ul>';
     if (a) h += '<div class="row" style="margin-top:10px"><input id="new-name" placeholder="이름" class="grow"><button class="btn pri" data-a="addMember">구성원 추가</button></div>' +
-      '<div class="sub" style="margin-top:6px">이름은 카카오뱅크 입금자명과 같게 적어야 자동 분류됩니다. 졸업 등으로 빠지는 사람은 "활동 중"을 끄면 기록이 남고, 삭제하면 기록까지 지워집니다. 해외 체류처럼 출근은 안 하지만 방비는 내는 사람은 "방비만"을 켜세요. 학부생처럼 출근·방비 없이 랩미팅에만 참여하는 사람은 "랩미팅만"을 켜면, 랩미팅 탭의 "발표자 변경"에서 고를 수 있습니다.</div>';
+      '<div class="sub" style="margin-top:6px">이름은 카카오뱅크 입금자명과 같게 적어야 자동 분류됩니다. 졸업 등으로 빠지는 사람은 "활동 중"을 끄면 기록이 남고, 삭제하면 기록까지 지워집니다. 해외 체류처럼 출근은 안 하지만 방비는 내는 사람은 "방비만"을 켜세요. 학부연구생·사무원처럼 출근·방비와 무관한 사람은 "출근·방비 제외"를 켜세요. 일정·랩미팅·주문은 그대로 쓸 수 있고, 랩미팅 탭의 "발표자 변경"에서 발표자로 고를 수도 있습니다.</div>';
     else h += '<div class="alert warn" style="margin-top:10px">구성원 추가·수정은 총무만 할 수 있습니다. 오른쪽 위 "내 이름 선택"에서 총무 이름을 고르세요.</div>';
     h += '</div>';
 
