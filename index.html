@@ -1016,7 +1016,7 @@ var m = mem(id);
     var canSet = admin() || !S.members.length;
     if (tab === 'set' && !canSet) tab = 'home';
     if (tab === 'att' && !admin()) tab = 'home'; // 출근기록 탭은 총무만 본다
-    var tabs = [['home', '일정']].concat(admin() ? [['att', '출근기록']] : [], [['meet', '랩미팅']], [['ord', '주문'], ['dues', '방비·정산'], ['ledger', '장부']]);
+    var tabs = [['home', '일정']].concat(admin() ? [['att', '출근기록']] : [], [['meet', '랩미팅·당번']], [['ord', '주문'], ['dues', '방비·정산'], ['ledger', '장부']]);
     if (canSet) tabs.push(['set', '설정']);
     $('#nav').innerHTML = tabs.map(function (t) {
       return '<button data-a="tab" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] +
@@ -1048,6 +1048,14 @@ var m = mem(id);
 
     h += myAlerts().map(function (a) { return '<div class="alert ' + a.cls + '">' + esc(a.text) + '</div>'; }).join('');
 
+    // 달력 위 요약: 왼쪽 다음 랩미팅 발표자, 오른쪽 당번 (성을 뺀 이름만)
+    var given = function (id) { var n = nameOf(id); return /^[가-힣]{3,4}$/.test(n) ? n.slice(1) : n; };
+    var nextMeet = meetList(Core.mondayOf(c.date), 8).filter(function (x) { return !x.skipped && x.date && x.date >= c.date; })[0];
+    var pend = S.duties.filter(function (d) { return !d.done; }).sort(function (a, b) { return (a.week || '9') < (b.week || '9') ? -1 : 1; });
+    h += '<div class="stats" style="grid-template-columns:1fr 1fr;margin-top:12px">' +
+      '<div class="stat" data-a="tab" data-t="meet" style="cursor:pointer"><span class="sub">다음 랩미팅' + (nextMeet ? ' · ' + dayLabel(nextMeet.date) : '') + '</span><b>' + (nextMeet ? esc(nextMeet.presenters.map(given).join(', ')) || '-' : '없음') + '</b></div>' +
+      '<div class="stat" data-a="tab" data-t="meet" style="cursor:pointer"><span class="sub">당번' + (pend.length && pend[0].week ? ' · ' + weekLabel(pend[0].week) + '부터' : '') + '</span><b>' + (pend.length ? esc(pend.map(function (d) { return given(d.memberId); }).join(', ')) : '없음') + '</b></div></div>';
+
     h += calCard();
 
     var bal = balance(), ud = allUnpaidDues(), uf = Core.unpaidFees(S);
@@ -1056,19 +1064,11 @@ var m = mem(id);
       '<div class="stat"><span class="sub">방비 미납</span><b>' + ud.length + '건</b></div>' +
       '<div class="stat"><span class="sub">미정산 지각비</span><b>' + won(uf.reduce(function (s, a) { return s + a.fee; }, 0)) + '</b></div></div>';
 
-    h += '<div class="card"><h2>오늘 출근 현황</h2><ul class="list">' + attendees().map(function (x) {
+    if (admin()) h += '<div class="card"><h2>오늘 출근 현황<small>총무</small></h2><ul class="list">' + attendees().map(function (x) {
       var s = status(x, c.date);
       return '<li><span class="grow">' + esc(x.name) + (x.admin ? ' <span class="sub">총무</span>' : '') + '</span><span class="chip ' + s.cls + '">' + esc(s.text) + '</span></li>';
     }).join('') + '</ul></div>';
 
-    var nextMeet = meetList(Core.mondayOf(c.date), 8).filter(function (m) { return !m.skipped && m.date && m.date >= c.date; })[0];
-    if (nextMeet) h += '<div class="card"><h2>다음 랩미팅</h2><div class="row"><span class="grow"><b>' + dayLabel(nextMeet.date) + '</b> · 발표 ' + esc(names(nextMeet.presenters)) + '</span><button class="btn sm" data-a="tab" data-t="meet">순서 보기</button></div></div>';
-
-    var pend = S.duties.filter(function (d) { return !d.done; }).sort(function (a, b) { return (a.week || '9') < (b.week || '9') ? -1 : 1; });
-    h += '<div class="card"><h2>당번 일정<small>' + pend.length + '명 대기</small></h2>' + (pend.length ? '<ul class="list">' + pend.map(function (d) {
-      return '<li><span class="grow"><b>' + weekLabel(d.week) + '</b> · ' + esc(nameOf(d.memberId)) + ' <span class="sub">' + dutyWhy(d) + '</span></span>' +
-        (admin() ? '<button class="btn sm" data-a="dutyDone" data-id="' + d.id + '">수행 완료</button>' : '<span class="chip duty">대기</span>') + '</li>';
-    }).join('') + '</ul>' : '<div class="empty">대기 중인 당번이 없습니다.</div>') + '</div>';
     return h;
   }
 
@@ -1199,6 +1199,11 @@ var m = mem(id);
     }).join('') + '</ul>' +
       '<div class="sub" style="margin-top:8px">기본 요일이 휴일이면 그 주의 마지막 평일로 잡힙니다. 쉬는 주로 지정하면 그 주 발표자부터 모두 한 주씩 뒤로 밀립니다. 발표자를 직접 바꾼 주는 그 주만 바뀌고 뒤 주의 순서는 그대로입니다.</div>';
     h += '</div>';
+    var pend = S.duties.filter(function (d) { return !d.done; }).sort(function (x, y) { return (x.week || '9') < (y.week || '9') ? -1 : 1; });
+    h += '<div class="card"><h2>당번 일정<small>' + pend.length + '명 대기</small></h2>' + (pend.length ? '<ul class="list">' + pend.map(function (d) {
+      return '<li><span class="grow"><b>' + weekLabel(d.week) + '</b> · ' + esc(nameOf(d.memberId)) + ' <span class="sub">' + dutyWhy(d) + '</span></span>' +
+        (a ? '<button class="btn sm" data-a="dutyDone" data-id="' + d.id + '">수행 완료</button>' : '<span class="chip duty">대기</span>') + '</li>';
+    }).join('') + '</ul>' : '<div class="empty">대기 중인 당번이 없습니다.</div>') + '</div>';
     var ord = Core.meetOrder(S);
     h += '<div class="card"><h2>발표 순서 설정</h2><div class="row">' +
       '<label class="f">기본 요일<select id="s-meetDay"' + dis + '>' + ['월', '화', '수', '목', '금'].map(function (d, i) { return '<option value="' + (i + 1) + '"' + (+s.meetDay === i + 1 ? ' selected' : '') + '>' + d + '요일</option>'; }).join('') + '</select></label>' +
