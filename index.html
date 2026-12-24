@@ -726,9 +726,25 @@ var Core = (function () {
       if (!name) fail('품목 이름을 적어 주세요.');
       var s = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
       st.orders.push({
-        id: nid(st, 'o'), name: name.slice(0, 120), kind: s(a.kind, 20) || '기타', spec: s(a.spec, 200), qty: s(a.qty, 40),
-        price: Math.max(0, Math.round(+a.price) || 0), vendor: s(a.vendor, 500), note: s(a.note, 500), status: 'req',
+        id: nid(st, 'o'), name: name.slice(0, 160), kind: s(a.kind, 20) || '기타', vendor: s(a.vendor, 80), cat: s(a.cat, 60), size: s(a.size, 60), qty: s(a.qty, 40),
+        price: Math.max(0, Math.round(+a.price) || 0), link: s(a.link, 500), note: s(a.note, 500), status: 'req',
         reqBy: m.id, reqDate: ctx.date, orderBy: '', orderDate: '', recvBy: '', recvDate: '', place: '', prev: s(a.prev, 20)
+      });
+    },
+    /* 과거 주문 기록 일괄 등록 (총무). 다시 실행하면 전에 일괄 등록한 것(id가 h로 시작)을 지우고 새로 넣는다 */
+    importOrders: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      var s = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+      if (!a.append) st.orders = st.orders.filter(function (o) { return String(o.id).charAt(0) !== 'h'; });
+      var base = st.orders.filter(function (o) { return String(o.id).charAt(0) === 'h'; }).length;
+      (a.rows || []).forEach(function (r, i) {
+        if (!r.n || !/^\d{4}-\d{2}-\d{2}$/.test(r.d || '')) return;
+        var who = st.members.filter(function (m) { return m.name === r.r; })[0];
+        st.orders.push({
+          id: 'h' + (base + i + 1), name: s(r.n, 160), kind: s(r.k, 20) || '기타', vendor: s(r.v, 80), cat: s(r.c, 60), size: s(r.s, 60), qty: s(r.q, 40),
+          price: Math.max(0, Math.round(+r.p) || 0), link: '', note: who || !r.r ? '' : s('요청: ' + r.r, 100), status: 'received',
+          reqBy: who ? who.id : '', reqDate: r.d, orderBy: '', orderDate: r.d, recvBy: '', recvDate: r.d, place: '', prev: ''
+        });
       });
     },
     orderStatus: function (st, a, ctx) {
@@ -1230,54 +1246,111 @@ var m = mem(id);
   /* ---- 물품 주문 ---- */
   var ORD_ST = { req: '요청', ordered: '주문완료', received: '수령완료', cancel: '취소' };
   var ORD_CLS = { req: 'late', ordered: 'duty', received: 'ok', cancel: 'off' };
-  var ORD_KINDS = ['시약', '소모품', '기구·장비', '기타'];
-  var ordQ = '', ordF = 'all';
+  var ORD_KINDS = ['시약', '소모품', '기타'];
+  var ordQ = '', ordF = 'all', ordKind = '시약', ordView = 'item', ordSort = 'recent', ordOpen = '';
   function ordKey(s) { return String(s || '').toLowerCase().replace(/\s/g, ''); }
-  function ordListHtml() {
-    var all = S.orders || [], q = ordKey(ordQ);
-    var list = all.filter(function (o) {
-      if (ordF !== 'all' && o.status !== ordF) return false;
-      return !q || ordKey([o.name, o.kind, o.spec, o.vendor, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0;
-    }).sort(function (a, b) { return a.reqDate < b.reqDate ? 1 : a.reqDate > b.reqDate ? -1 : (+b.id.slice(1)) - (+a.id.slice(1)); });
-    if (!list.length) return '<div class="empty">' + (all.length ? '조건에 맞는 주문이 없습니다.' : '아직 주문 요청이 없습니다.') + '</div>';
-    return '<ul class="list">' + list.slice(0, 200).map(function (o) {
-      var past = all.filter(function (x) { return x.id !== o.id && x.orderDate && ordKey(x.name) === ordKey(o.name) && (x.status === 'ordered' || x.status === 'received'); })
-        .map(function (x) { return x.orderDate; }).sort();
-      var info = [o.spec, o.qty ? '수량 ' + o.qty : '', o.price ? won(o.price) : ''].filter(Boolean).map(esc);
-      if (o.vendor) info.push(/^https?:\/\//.test(o.vendor) ? '<a href="' + esc(o.vendor) + '" target="_blank" rel="noopener">구매 링크</a>' : esc(o.vendor));
-      var who = ['요청 ' + nameOf(o.reqBy) + ' ' + md(o.reqDate)];
-      if (o.orderDate) who.push('주문 ' + nameOf(o.orderBy) + ' ' + md(o.orderDate));
-      if (o.recvDate) who.push('수령 ' + nameOf(o.recvBy) + ' ' + md(o.recvDate));
-      if (o.place) who.push('보관: ' + o.place);
-      var b = '', id = ' data-id="' + o.id + '"';
-      if (mem(me)) {
-        if (o.status === 'req') b += '<button class="btn sm pri" data-a="ordSt" data-s="ordered"' + id + '>주문완료</button><button class="btn sm" data-a="ordSt" data-s="cancel"' + id + '>취소</button>';
-        if (o.status === 'ordered') b += '<input id="op-' + o.id + '" placeholder="보관 위치 (선택)" style="width:130px"><button class="btn sm pri" data-a="ordSt" data-s="received"' + id + '>수령완료</button><button class="btn sm" data-a="ordSt" data-s="req"' + id + '>주문 전으로</button>';
-        if (o.status === 'received' || o.status === 'cancel') b += '<button class="btn sm" data-a="ordRe"' + id + '>재주문</button>';
-        if (admin() || (o.reqBy === me && (o.status === 'req' || o.status === 'cancel'))) b += '<button class="btn sm" style="color:var(--late)" data-a="ordDel"' + id + '>삭제</button>';
-      }
-      return '<li style="display:block"><div class="row" style="gap:6px"><b>' + esc(o.name) + '</b><span class="chip off">' + esc(o.kind) + '</span><span class="chip ' + ORD_CLS[o.status] + '">' + ORD_ST[o.status] + '</span></div>' +
-        (info.length ? '<div class="sub">' + info.join(' · ') + '</div>' : '') + (o.note ? '<div class="sub">' + esc(o.note) + '</div>' : '') +
-        '<div class="sub">' + esc(who.join(' · ')) + (past.length ? ' · 이전 주문 ' + past.length + '회 (최근 ' + md(past[past.length - 1]) + ')' : '') + '</div>' +
-        (b ? '<div class="row" style="margin-top:6px;gap:6px">' + b + '</div>' : '') + '</li>';
+  // 같은 품목인지: 회사(구매처)가 같고 Cat. No.가 같으면 같은 품목. Cat. No.가 없으면 이름으로 본다. 이름이 같아도 회사가 다르면 다른 품목이다
+  function ordItemKey(o) {
+    var c = String(o.cat || '').toLowerCase().replace(/[^0-9a-z]/g, '').replace(/^000/, '');
+    return ordKey(o.vendor) + '|' + (c.length >= 4 ? c : ordKey(o.name));
+  }
+  function dayDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5); }
+  function ordMatch(o, q) { return !q || ordKey([o.name, o.vendor, o.cat, o.size, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0; }
+  function ordOfKind() { return (S.orders || []).filter(function (o) { return (ORD_KINDS.indexOf(o.kind) < 0 ? '기타' : o.kind) === ordKind; }); }
+  function ordSpec(o) { return [o.vendor, o.cat, o.size].filter(Boolean).map(esc).join(' · '); }
+  function ordRowHtml(o) {
+    var info = [ordSpec(o), o.qty ? '수량 ' + esc(o.qty) : '', o.price ? won(o.price) : ''].filter(Boolean);
+    if (/^https?:\/\//.test(o.link || '')) info.push('<a href="' + esc(o.link) + '" target="_blank" rel="noopener">구매 링크</a>');
+    var who = [(o.reqBy ? '요청 ' + nameOf(o.reqBy) + ' ' : '요청 ') + o.reqDate];
+    if (o.orderDate && o.orderBy) who.push('주문 ' + nameOf(o.orderBy) + ' ' + md(o.orderDate));
+    if (o.recvDate && o.recvBy) who.push('수령 ' + nameOf(o.recvBy) + ' ' + md(o.recvDate));
+    if (o.place) who.push('보관: ' + o.place);
+    var b = '', id = ' data-id="' + o.id + '"';
+    if (mem(me)) {
+      if (o.status === 'req') b += '<button class="btn sm pri" data-a="ordSt" data-s="ordered"' + id + '>주문완료</button><button class="btn sm" data-a="ordSt" data-s="cancel"' + id + '>취소</button>';
+      if (o.status === 'ordered') b += '<input id="op-' + o.id + '" placeholder="보관 위치 (선택)" style="width:130px"><button class="btn sm pri" data-a="ordSt" data-s="received"' + id + '>수령완료</button><button class="btn sm" data-a="ordSt" data-s="req"' + id + '>주문 전으로</button>';
+      if (o.status === 'received' || o.status === 'cancel') b += '<button class="btn sm" data-a="ordRe"' + id + '>재주문</button>';
+      if (admin() || (o.reqBy === me && (o.status === 'req' || o.status === 'cancel'))) b += '<button class="btn sm" style="color:var(--late)" data-a="ordDel"' + id + '>삭제</button>';
+    }
+    return '<li style="display:block"><div class="row" style="gap:6px"><b>' + esc(o.name) + '</b><span class="chip ' + ORD_CLS[o.status] + '">' + ORD_ST[o.status] + '</span></div>' +
+      (info.length ? '<div class="sub">' + info.join(' · ') + '</div>' : '') + (o.note ? '<div class="sub">' + esc(o.note) + '</div>' : '') +
+      '<div class="sub">' + esc(who.join(' · ')) + '</div>' + (b ? '<div class="row" style="margin-top:6px;gap:6px">' + b + '</div>' : '') + '</li>';
+  }
+  /* 품목별 보기: 같은 품목의 주문을 묶어 주문 횟수와 재주문 주기를 보여 준다 */
+  function ordItemsHtml(list, q) {
+    var today = nowCtx().date, g = {}, keys;
+    list.forEach(function (o) {
+      if (o.status === 'cancel') return;
+      var k = ordItemKey(o), x = g[k] || (g[k] = { key: k, done: [], open: [], hit: false });
+      (o.status === 'req' ? x.open : x.done).push(o);
+      if (ordMatch(o, q)) x.hit = true;
+    });
+    keys = Object.keys(g).filter(function (k) { return g[k].hit; });
+    keys.forEach(function (k) {
+      var x = g[k], dates = x.done.map(function (o) { return o.orderDate || o.reqDate; }).sort();
+      x.dates = dates.filter(function (d, i) { return i === 0 || d !== dates[i - 1]; }); // 같은 날 여러 줄은 한 번의 주문으로 센다
+      x.n = x.dates.length; x.last = x.n ? x.dates[x.n - 1] : '';
+      x.avg = x.n >= 2 ? Math.round(dayDiff(x.dates[0], x.last) / (x.n - 1)) : 0;
+      x.since = x.last ? dayDiff(x.last, today) : 0;
+      x.rep = x.done.concat(x.open).sort(function (a, b) { return (a.orderDate || a.reqDate) < (b.orderDate || b.reqDate) ? 1 : -1; })[0];
+    });
+    keys.sort(function (a, b) {
+      var x = g[a], y = g[b];
+      if (ordSort === 'count' && x.n !== y.n) return y.n - x.n;
+      if (ordSort === 'name') return x.rep.name.toLowerCase() < y.rep.name.toLowerCase() ? -1 : 1;
+      return x.last < y.last ? 1 : x.last > y.last ? -1 : 0;
+    });
+    if (!keys.length) return '<div class="empty">' + (list.length ? '조건에 맞는 품목이 없습니다.' : '아직 주문한 품목이 없습니다.') + '</div>';
+    return '<div class="sub" style="margin-bottom:6px">품목 ' + keys.length + '종' + (keys.length > 300 ? ' (300종까지 표시, 검색으로 좁혀 보세요)' : '') + '</div><ul class="list">' + keys.slice(0, 300).map(function (k) {
+      var x = g[k], o = x.rep, due = x.n >= 3 && x.avg >= 14 && x.since > x.avg, open = ordOpen === k;
+      var line = x.n ? ['주문 ' + x.n + '회' + (x.n > 1 ? ' (재주문 ' + (x.n - 1) + '회)' : ''), '최근 ' + x.last, x.n > 1 ? '평균 주기 약 ' + x.avg + '일' : '', '마지막 주문 후 ' + x.since + '일'].filter(Boolean).join(' · ') : '아직 주문 전';
+      return '<li style="display:block"><div class="row" style="gap:6px"><b>' + esc(o.name) + '</b>' +
+        (x.open.length ? '<span class="chip late">요청 중</span>' : '') + (due ? '<span class="chip duty">재주문 시기 지남</span>' : '') + '</div>' +
+        (ordSpec(o) ? '<div class="sub">' + ordSpec(o) + (o.price ? ' · ' + won(o.price) : '') + '</div>' : '') +
+        '<div class="sub">' + line + '</div>' +
+        '<div class="row" style="margin-top:6px;gap:6px">' + (mem(me) ? '<button class="btn sm" data-a="ordRe" data-id="' + o.id + '">재주문 요청</button>' : '') +
+        '<button class="btn sm" data-a="ordOpen" data-k="' + esc(k) + '">' + (open ? '내역 닫기' : '주문 내역 ' + x.done.length + '건') + '</button></div>' +
+        (open ? '<div class="scroll" style="margin-top:6px"><table><tr><th>주문일</th><th>수량</th><th class="num">단가</th><th>용량</th></tr>' + x.done.slice().sort(function (a, b) { return a.orderDate < b.orderDate ? 1 : -1; }).map(function (r) {
+          return '<tr><td>' + esc(r.orderDate || r.reqDate) + '</td><td>' + esc(r.qty) + '</td><td class="num">' + (r.price ? won(r.price) : '-') + '</td><td>' + esc(r.size) + '</td></tr>';
+        }).join('') + '</table></div>' : '') + '</li>';
     }).join('') + '</ul>';
   }
+  function ordListHtml() {
+    var list = ordOfKind(), q = ordKey(ordQ);
+    if (ordView === 'item') return ordItemsHtml(list, q);
+    var rows = list.filter(function (o) {
+      if (ordView === 'open') { if (o.status !== 'req' && o.status !== 'ordered') return false; }
+      else if (ordF !== 'all' && o.status !== ordF) return false;
+      return ordMatch(o, q);
+    }).sort(function (a, b) { return a.reqDate < b.reqDate ? 1 : a.reqDate > b.reqDate ? -1 : 0; });
+    if (!rows.length) return '<div class="empty">' + (ordView === 'open' ? '진행 중인 주문이 없습니다.' : '조건에 맞는 주문이 없습니다.') + '</div>';
+    return (rows.length > 200 ? '<div class="sub" style="margin-bottom:6px">' + rows.length + '건 중 최근 200건 (검색으로 좁혀 보세요)</div>' : '') + '<ul class="list">' + rows.slice(0, 200).map(ordRowHtml).join('') + '</ul>';
+  }
   function vOrders() {
-    var all = S.orders || [], h = '', n = function (s) { return all.filter(function (o) { return o.status === s; }).length; };
-    if (mem(me)) h += '<div class="card"><h2>주문 요청</h2><div class="row">' +
-      '<label class="f grow">품목 이름<input id="ord-n" placeholder="예: Ethanol 99.5% 1L" style="width:100%"></label>' +
-      '<label class="f">종류<select id="ord-k">' + ORD_KINDS.map(function (k) { return '<option>' + k + '</option>'; }).join('') + '</select></label>' +
-      '<label class="f">수량<input id="ord-c" placeholder="예: 2병" style="width:90px"></label></div>' +
-      '<div class="row" style="margin-top:6px"><label class="f grow">제조사·규격·Cat. No.<input id="ord-s" placeholder="예: Sigma-Aldrich 459836" style="width:100%"></label>' +
-      '<label class="f">예상 금액(원)<input id="ord-p" type="number" min="0" style="width:110px"></label></div>' +
-      '<div class="row" style="margin-top:6px"><label class="f grow">구매처 또는 링크<input id="ord-v" placeholder="https://… 또는 업체 이름" style="width:100%"></label></div>' +
+    var all = S.orders || [], list = ordOfKind(), h = '', n = function (s) { return list.filter(function (o) { return o.status === s; }).length; };
+    var kinds = ORD_KINDS.filter(function (k) { return k !== '기타' || all.some(function (o) { return ORD_KINDS.indexOf(o.kind) < 0 || o.kind === '기타'; }); });
+    var btns = function (items, cur, a, attr) { return items.map(function (x) { return '<button class="btn sm' + (cur === x[0] ? ' pri' : '') + '" data-a="' + a + '" data-' + attr + '="' + x[0] + '">' + x[1] + '</button>'; }).join(''); };
+    h += '<div class="row" style="gap:6px;margin-bottom:10px">' + kinds.map(function (k) {
+      return '<button class="btn' + (ordKind === k ? ' pri' : '') + '" data-a="ordKind" data-k="' + k + '">' + k + '</button>';
+    }).join('') + '</div>';
+    if (mem(me)) h += '<details class="card"><summary><b>' + ordKind + ' 주문 요청하기</b></summary><div class="row" style="margin-top:8px">' +
+      '<label class="f grow">품목 이름<input id="ord-n" placeholder="예: Ethyl alcohol, anhydrous, 99.9%" style="width:100%"></label>' +
+      '<label class="f">종류<select id="ord-k">' + ORD_KINDS.map(function (k) { return '<option' + (k === ordKind ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="row" style="margin-top:6px"><label class="f grow">회사(구매처)<input id="ord-v" placeholder="예: 삼전화학, CM사이언스" style="width:100%"></label>' +
+      '<label class="f">Cat. No.<input id="ord-cat" placeholder="예: E0690" style="width:120px"></label>' +
+      '<label class="f">용량·규격<input id="ord-s" placeholder="예: 18L" style="width:100px"></label></div>' +
+      '<div class="row" style="margin-top:6px"><label class="f">수량<input id="ord-c" placeholder="예: 2" style="width:80px"></label>' +
+      '<label class="f">단가(원)<input id="ord-p" type="number" min="0" style="width:110px"></label>' +
+      '<label class="f grow">구매 링크<input id="ord-l" placeholder="https://… (선택)" style="width:100%"></label></div>' +
       '<div class="row" style="margin-top:6px"><label class="f grow">메모<input id="ord-m" placeholder="용도, 급한 정도 등" style="width:100%"></label>' +
-      '<button class="btn pri" data-a="addOrder" style="align-self:flex-end">요청</button></div></div>';
-    h += '<div class="card"><h2>주문 목록<small>' + all.length + '건</small></h2>' +
-      '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목, 제조사·Cat. No., 구매처, 보관 위치, 요청자" style="width:100%">' +
-      '<div class="row" style="margin:8px 0;gap:6px">' + [['all', '전체 ' + all.length], ['req', '요청 ' + n('req')], ['ordered', '주문완료 ' + n('ordered')], ['received', '수령완료 ' + n('received')], ['cancel', '취소 ' + n('cancel')]].map(function (x) {
-        return '<button class="btn sm' + (ordF === x[0] ? ' pri' : '') + '" data-a="ordF" data-f="' + x[0] + '">' + x[1] + '</button>';
-      }).join('') + '</div><div id="ord-list">' + ordListHtml() + '</div></div>';
+      '<button class="btn pri" data-a="addOrder" style="align-self:flex-end">요청</button></div>' +
+      '<div class="sub" style="margin-top:6px">아래 품목별 목록에서 "재주문 요청"을 누르면 이전 주문 내용 그대로 요청됩니다. 이름이 같아도 회사가 다르면 다른 품목으로 셉니다.</div></details>';
+    h += '<div class="card"><h2>' + ordKind + '<small>주문 ' + list.length + '건</small></h2>' +
+      '<div class="row" style="gap:6px;margin-bottom:8px">' + btns([['open', '진행 중 ' + (n('req') + n('ordered'))], ['item', '품목별'], ['list', '전체 내역']], ordView, 'ordView', 'v') + '</div>' +
+      '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목 이름, 회사, Cat. No., 보관 위치, 요청자" style="width:100%">' +
+      (ordView === 'item' ? '<div class="row" style="margin:8px 0;gap:6px"><span class="sub">정렬</span>' + btns([['recent', '최근 주문순'], ['count', '주문 횟수순'], ['name', '이름순']], ordSort, 'ordSort', 's') + '</div>' : '') +
+      (ordView === 'list' ? '<div class="row" style="margin:8px 0;gap:6px">' + btns([['all', '전체 ' + list.length], ['req', '요청 ' + n('req')], ['ordered', '주문완료 ' + n('ordered')], ['received', '수령완료 ' + n('received')], ['cancel', '취소 ' + n('cancel')]], ordF, 'ordF', 'f') + '</div>' : '') +
+      '<div id="ord-list" style="margin-top:8px">' + ordListHtml() + '</div></div>';
     return h;
   }
 
@@ -1542,16 +1615,24 @@ var m = mem(id);
     txDel: function (d) { ask('이 거래를 장부에서 지울까요? 이 거래로 납부 처리된 방비·지각비는 미납으로 돌아갑니다.', function () { act({ type: 'deleteTx', id: d.id }, '거래를 지웠습니다.'); }); },
     txClear: function () { ask('캡처·표로 넣은 거래를 모두 지울까요? 그 거래로 납부 처리된 방비·지각비는 미납으로 돌아갑니다.', function () { act({ type: 'clearCapture' }, '모두 지웠습니다.'); }); },
     addOrder: function () {
-      var a = { type: 'addOrder', name: val('ord-n'), kind: val('ord-k'), spec: val('ord-s'), qty: val('ord-c'), price: val('ord-p'), vendor: val('ord-v'), note: val('ord-m') };
-      var go = function () { act(a, '주문 요청을 올렸습니다.'); };
-      var dup = (S.orders || []).filter(function (o) { return ordKey(o.name) === ordKey(a.name) && (o.status === 'req' || o.status === 'ordered'); })[0];
-      if (a.name.trim() && dup) ask('같은 품목이 이미 "' + ORD_ST[dup.status] + '" 상태로 있습니다 (' + nameOf(dup.reqBy) + ', ' + md(dup.reqDate) + '). 그래도 요청할까요?', go); else go();
+      var a = { type: 'addOrder', name: val('ord-n'), kind: val('ord-k'), vendor: val('ord-v'), cat: val('ord-cat'), size: val('ord-s'), qty: val('ord-c'), price: val('ord-p'), link: val('ord-l'), note: val('ord-m') };
+      var go = function () { act(a, '주문 요청을 올렸습니다.').then(function (ok) { if (ok) { ordView = 'open'; if (ORD_KINDS.indexOf(a.kind) >= 0) ordKind = a.kind; render(); } }); };
+      var dup = (S.orders || []).filter(function (o) { return ordItemKey(o) === ordItemKey(a) && (o.status === 'req' || o.status === 'ordered'); })[0];
+      if (a.name.trim() && dup) ask('같은 품목이 이미 "' + ORD_ST[dup.status] + '" 상태로 있습니다 (' + (nameOf(dup.reqBy) || '') + ' ' + md(dup.reqDate) + '). 그래도 요청할까요?', go); else go();
     },
     ordSt: function (d) { act({ type: 'orderStatus', id: d.id, status: d.s, place: val('op-' + d.id) }, ORD_ST[d.s] + '(으)로 바꿨습니다.'); },
     ordRe: function (d) {
       var o = (S.orders || []).filter(function (x) { return x.id === d.id; })[0];
-      if (o) act({ type: 'addOrder', name: o.name, kind: o.kind, spec: o.spec, qty: o.qty, price: o.price, vendor: o.vendor, note: o.note, prev: o.id }, '재주문 요청을 올렸습니다.');
+      if (!o) return;
+      var a = { type: 'addOrder', name: o.name, kind: o.kind, vendor: o.vendor, cat: o.cat, size: o.size, qty: o.qty, price: o.price, link: o.link, note: '', prev: o.id };
+      var go = function () { act(a, '재주문 요청을 올렸습니다. "진행 중"에서 볼 수 있습니다.'); };
+      var dup = (S.orders || []).filter(function (x) { return ordItemKey(x) === ordItemKey(o) && (x.status === 'req' || x.status === 'ordered'); })[0];
+      if (dup) ask('이 품목은 이미 "' + ORD_ST[dup.status] + '" 상태입니다. 그래도 요청할까요?', go); else go();
     },
+    ordKind: function (d) { ordKind = d.k; ordOpen = ''; render(); },
+    ordView: function (d) { ordView = d.v; render(); },
+    ordSort: function (d) { ordSort = d.s; render(); },
+    ordOpen: function (d) { ordOpen = ordOpen === d.k ? '' : d.k; render(); },
     ordDel: function (d) { ask('이 주문 기록을 지울까요?', function () { act({ type: 'deleteOrder', id: d.id }, '지웠습니다.'); }); },
     ordF: function (d) { ordF = d.f; render(); },
     capClear: function () { cap = { busy: false, text: null }; render(); },
