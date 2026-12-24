@@ -104,7 +104,7 @@ var Core = (function () {
         startMonth: today.slice(0, 7), startDate: today, holidays: '',
         meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: '', meetPicks: ''
       },
-      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: [], orders: []
+      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: [], orders: [], itemMeta: []
     };
   }
 
@@ -760,6 +760,14 @@ var Core = (function () {
       }
       o.status = a.status;
     },
+    /* 품목(회사+이름)의 분류·시약장을 저장한다. 비우면 자동 추정으로 돌아간다 */
+    setItemCat: function (st, a, ctx) {
+      member(st, ctx.actorId) || fail('구성원만 바꿀 수 있습니다.');
+      var key = String(a.key || '').slice(0, 300), cat = String(a.cat || '').trim().slice(0, 40);
+      if (!key) fail('품목을 찾을 수 없습니다.');
+      st.itemMeta = st.itemMeta.filter(function (x) { return x.key !== key; });
+      if (cat) st.itemMeta.push({ key: key, cat: cat });
+    },
     deleteOrder: function (st, a, ctx) {
       var o = st.orders.filter(function (x) { return x.id === a.id; })[0];
       if (!o) return;
@@ -815,6 +823,7 @@ var Core = (function () {
     delete st.lastImport;
     st.deposits = st.deposits || [];
     st.orders = st.orders || [];
+    st.itemMeta = st.itemMeta || [];
     var def = initState(ctx.date).settings; // 예전에 저장된 데이터에 없는 새 설정은 기본값으로 채운다
     Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
     DENY_ADMIN = !!ctx.noAdmin;
@@ -1293,8 +1302,21 @@ var m = mem(id);
     ['필터·멤브레인', /필터|멤브레인|filter|membrane|여과지|mesh|메시|screen/i], ['큐벳·글라스·그리드', /큐벳|cuvette|cell |글라스|glass|그리드|grid/i],
     ['초자·용기', /플라스크|flask|비커|비이커|beaker|bottle|병|cylinder|funnel|깔대기|디쉬|dish|crucible|boat|보트|liner/i],
     ['교반·도구', /stir|spin ?bar|스핀바|마그네틱|spatula|스패츌러|forcep|brush|솔|rack|랙|clamp|클램프|stopper|cork/i]];
-  function ordCat(name) { for (var i = 0; i < ORD_CATS.length; i++) if (ORD_CATS[i][1].test(name)) return ORD_CATS[i][0]; return '기타'; }
-  var ordCatF = '';
+  // 시약장 (시약 분류). 저장된 값이 없으면 이름으로 추정한다
+  var REAG_CATS = ['유기용매', '산', '일반', '진공데시케이터 1', '진공데시케이터 2', '일반데시케이터', '냉장시약1', '냉동시약1'];
+  var REAG_GUESS = [['냉동시약1', /nhs|silane-peg|fam thio|spdp|antibody/i], ['냉장시약1', /isothiocyanate|fitc|tritc|albumin|bsa|assay kit|azobis|tetrazolium|hyaluronate|tetracycline|luminol/i],
+    ['산', /acid\b(?!.*(salt|trihydrate|dibenzoic))|hydrochloric|sulfuric|nitric acid|perchloric/i],
+    ['진공데시케이터 1', /silyl|silane|orthosilicate|teos|btse/i], ['일반데시케이터', /chloroauric|lithium chloride|calcium chloride|magnesium chloride|cesium chloride|iron\(iii\) chloride|cadmium|palladium|sodium hydroxide/i],
+    ['유기용매', /alcohol|ethanol|methanol|propanol|butanol|heptanol|acetone|acetonitrile|tetrahydrofuran|toluene|chloroform|dichloromethane|cyclohexane|hexadecane|glycol|sulfoxide|dmso|squalene|kerosene|mineral oil|pentanone/i]];
+  function ordCat(name, key) {
+    var m = (S.itemMeta || []).filter(function (x) { return x.key === key; })[0];
+    if (m) return m.cat;
+    var list = ordKind === '시약' ? REAG_GUESS : ORD_CATS;
+    for (var i = 0; i < list.length; i++) if (list[i][1].test(name)) return list[i][0];
+    return ordKind === '시약' ? '일반' : '기타';
+  }
+  function ordCatNames() { return ordKind === '시약' ? REAG_CATS : ORD_CATS.map(function (c) { return c[0]; }).concat(['기타']); }
+  var ordCatF = '', ordOnce = false;
   function dayDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5); }
   function ordMatch(o, q) { return !q || ordKey([o.name, o.vendor, o.cat, o.size, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0; }
   function ordOfKind() { return (S.orders || []).filter(function (o) { return (ORD_KINDS.indexOf(o.kind) < 0 ? '기타' : o.kind) === ordKind; }); }
@@ -1334,12 +1356,15 @@ var m = mem(id);
       x.avg = x.n >= 2 ? Math.round(dayDiff(x.dates[0], x.last) / (x.n - 1)) : 0;
       x.since = x.last ? dayDiff(x.last, today) : 0;
       x.all = x.done.concat(x.open).sort(function (a, b) { return (a.orderDate || a.reqDate) < (b.orderDate || b.reqDate) ? 1 : -1; });
-      x.rep = x.all[0]; x.cat = ordCat(x.rep.name);
+      x.rep = x.all[0]; x.cat = ordCat(x.rep.name, k);
     });
     var chips = '';
-    if (ordKind === '소모품') {
+    // 한 번만 산 품목은 접어 둔다 (검색 중이거나 요청이 걸려 있으면 보인다)
+    var onceN = keys.filter(function (k) { return g[k].n < 2 && !g[k].open.length; }).length;
+    if (!q && !ordOnce) keys = keys.filter(function (k) { return g[k].n >= 2 || g[k].open.length; });
+    if (ordKind !== '기타') {
       var cnt = {}; keys.forEach(function (k) { cnt[g[k].cat] = (cnt[g[k].cat] || 0) + 1; });
-      var names = ORD_CATS.map(function (c) { return c[0]; }).concat(['기타']).filter(function (c) { return cnt[c]; });
+      var names = ordCatNames().concat(Object.keys(cnt).filter(function (c) { return ordCatNames().indexOf(c) < 0; })).filter(function (c) { return cnt[c]; });
       if (ordCatF && !cnt[ordCatF]) ordCatF = '';
       chips = '<div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm' + (ordCatF ? '' : ' pri') + '" data-a="ordCat" data-c="">전체 ' + keys.length + '</button>' + names.map(function (c) {
         return '<button class="btn sm' + (ordCatF === c ? ' pri' : '') + '" data-a="ordCat" data-c="' + c + '">' + c + ' ' + cnt[c] + '</button>';
@@ -1352,8 +1377,9 @@ var m = mem(id);
       if (ordSort === 'name') return x.rep.name.toLowerCase() < y.rep.name.toLowerCase() ? -1 : 1;
       return x.last < y.last ? 1 : x.last > y.last ? -1 : 0;
     });
-    if (!keys.length) return chips + '<div class="empty">' + (list.length ? '조건에 맞는 품목이 없습니다.' : '아직 주문한 품목이 없습니다.') + '</div>';
-    return chips + '<div class="sub" style="margin-bottom:6px">품목 ' + keys.length + '종 · 품목을 누르면 상세 정보가 나옵니다' + (keys.length > 300 ? ' (300종까지 표시)' : '') + '</div><ul class="list">' + keys.slice(0, 300).map(function (k) {
+    var onceBtn = q || !onceN ? '' : '<div class="row" style="margin-top:10px"><button class="btn sm" data-a="ordOnce">' + (ordOnce ? '1회 주문 품목 숨기기' : '1회만 주문한 품목 ' + onceN + '종 보기') + '</button></div>';
+    if (!keys.length) return chips + '<div class="empty">' + (list.length ? '조건에 맞는 품목이 없습니다.' : '아직 주문한 품목이 없습니다.') + '</div>' + onceBtn;
+    return chips + '<div class="sub" style="margin-bottom:6px">' + (q || ordOnce ? '품목 ' : '2회 이상 주문한 품목 ') + keys.length + '종 · 품목을 누르면 상세 정보가 나옵니다' + (keys.length > 300 ? ' (300종까지 표시)' : '') + '</div><ul class="list">' + keys.slice(0, 300).map(function (k) {
       var x = g[k], o = x.rep, due = x.n >= 3 && x.avg >= 14 && x.since > x.avg && x.since <= x.avg * 3, open = ordOpen === k;
       var h = '<li style="display:block"><div class="row" data-a="ordOpen" data-k="' + esc(k) + '" style="gap:6px;cursor:pointer;flex-wrap:nowrap">' +
         '<span class="grow" style="min-width:0">' + (open ? '<b>' + esc(o.name) + '</b>' : esc(o.name)) +
@@ -1366,6 +1392,10 @@ var m = mem(id);
         ['주문 횟수', x.n ? x.n + '회' + (x.n > 1 ? ' (재주문 ' + (x.n - 1) + '회)' : '') : '아직 주문 전'],
         ['주문 기간', x.n ? x.dates[0] + (x.n > 1 ? ' ~ ' + x.last : '') : '-'],
         ['재주문 주기', x.n > 1 ? '평균 약 ' + x.avg + '일 · 마지막 주문 후 ' + x.since + '일' : x.n ? '마지막 주문 후 ' + x.since + '일' : '-']];
+      if (ordKind !== '기타') info.unshift([ordKind === '시약' ? '시약장' : '분류', mem(me)
+        ? '<select id="oc-sel">' + ordCatNames().concat(ordCatNames().indexOf(x.cat) < 0 ? [x.cat] : []).map(function (c) { return '<option' + (c === x.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select> <button class="btn sm" data-a="ordCatSave" data-k="' + esc(k) + '">저장</button>' +
+          ((S.itemMeta || []).some(function (m) { return m.key === k; }) ? '' : ' <span class="sub">자동 추정</span>')
+        : esc(x.cat)]);
       var place = uniq(x.all.map(function (r) { return r.place; }))[0];
       if (place) info.push(['보관 위치', esc(place)]);
       h += '<div style="background:var(--bg);border-radius:8px;padding:8px 10px;margin-top:6px"><table style="width:auto">' + info.map(function (r) {
@@ -1376,7 +1406,7 @@ var m = mem(id);
           return '<tr><td style="white-space:nowrap">' + esc(r.orderDate || r.reqDate) + (r.status === 'req' ? ' <span class="chip late">요청</span>' : r.status === 'ordered' ? ' <span class="chip duty">주문완료</span>' : '') + '</td><td>' + esc(r.qty) + '</td><td class="num">' + (r.price ? won(r.price) : '-') + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.size) + '</td><td class="sub">' + esc(r.note) + '</td></tr>';
         }).join('') + '</table></div></div>';
       return h + '</li>';
-    }).join('') + '</ul>';
+    }).join('') + '</ul>' + onceBtn;
   }
   function ordListHtml() {
     var list = ordOfKind(), q = ordKey(ordQ);
@@ -1694,6 +1724,8 @@ var m = mem(id);
     },
     ordKind: function (d) { ordKind = d.k; ordOpen = ''; ordCatF = ''; render(); },
     ordCat: function (d) { ordCatF = d.c; render(); },
+    ordOnce: function () { ordOnce = !ordOnce; render(); },
+    ordCatSave: function (d) { act({ type: 'setItemCat', key: d.k, cat: val('oc-sel') }, '저장했습니다.'); },
     ordView: function (d) { ordView = d.v; render(); },
     ordSort: function (d) { ordSort = d.s; render(); },
     ordOpen: function (d) { ordOpen = ordOpen === d.k ? '' : d.k; render(); },
