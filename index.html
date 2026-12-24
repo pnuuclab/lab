@@ -104,7 +104,7 @@ var Core = (function () {
         startMonth: today.slice(0, 7), startDate: today, holidays: '',
         meetDay: 5, meetStart: today, meetOrder: '', meetSkips: '', meetMoves: '', meetPicks: ''
       },
-      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: []
+      members: [], attendance: [], exceptions: [], duties: [], dues: [], tx: [], deposits: [], orders: []
     };
   }
 
@@ -316,8 +316,17 @@ var Core = (function () {
 
   /* ---- 거래내역 자동 분류 ---- */
   function unlinkTx(st, txId) {
+    // '~거래id' 는 "이미 납부 처리돼 있던 기록에 거래만 이어 둔 것"이라, 거래를 지워도 납부 상태는 그대로 둔다
     st.dues = st.dues.filter(function (d) { return d.txId !== txId; });
-    st.attendance.forEach(function (a) { if (a.paidTx === txId) { a.paid = false; a.paidTx = ''; } });
+    st.dues.forEach(function (d) { if (d.txId === '~' + txId) d.txId = ''; });
+    st.attendance.forEach(function (a) {
+      if (a.paidTx === txId) { a.paid = false; a.paidTx = ''; }
+      else if (a.paidTx === '~' + txId) a.paidTx = '';
+    });
+  }
+  function dropTx(st, id) {
+    unlinkTx(st, id);
+    st.tx = st.tx.filter(function (t) { return t.id !== id; });
   }
   function matchFees(st, t) {
     var list = unpaidFees(st, t.memberId).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
@@ -361,7 +370,7 @@ var Core = (function () {
       var amount = Math.round(+r.amount) || 0, desc = String(r.desc || '').trim(), dt = String(r.datetime || '');
       var base = dt + '|' + amount + '|' + desc.replace(/\s/g, '');
       cnt[base] = (cnt[base] || 0) + 1;
-      var o = { datetime: dt, amount: amount, balance: Math.round(+r.balance) || 0, desc: desc, key: 'c|' + base + (cnt[base] > 1 ? '|' + cnt[base] : ''), memberId: '', cat: '', links: [], dup: false, skip: false };
+      var o = { datetime: dt, amount: amount, balance: Math.round(+r.balance) || 0, desc: desc, memo: String(r.memo || '').trim(), key: 'c|' + base + (cnt[base] > 1 ? '|' + cnt[base] : ''), memberId: '', cat: '', links: [], dup: false, skip: false };
       if (!/^\d{4}-\d{2}-\d{2}/.test(dt) || !amount) { o.skip = true; return o; }
       if (seen[o.key]) { o.dup = true; return o; }
       if (amount < 0) { o.cat = 'expense'; return o; }
@@ -370,20 +379,23 @@ var Core = (function () {
       if (!m) return o;
       o.memberId = m.id;
       var b = bookOf(m), pick = null, day = dt.slice(0, 10);
-      var same = b.of.filter(function (x) { return x.amount === amount; })[0];
-      var all = b.od.concat(b.of);
-      if (amount === dues && b.od.length) pick = [b.od[0]];
-      else if (same) pick = [same];
+      // 지각비는 그 지각 날짜 이후의 입금으로만 갚을 수 있다
+      var of = b.of.filter(function (x) { return x.date <= day; });
+      var same = of.filter(function (x) { return x.amount === amount; })[0];
+      var pfSame = b.pf.filter(function (x) { return x.amount === amount && x.date <= day; });
+      var sameDay = of.filter(function (x) { return x.amount === amount && x.date === day; })[0] || pfSame.filter(function (x) { return x.date === day; })[0];
+      var duesWord = /방비/.test(desc + ' ' + o.memo);
+      var pdPick = function () { return [b.pd.filter(function (x) { return x.month === dt.slice(0, 7); })[0] || b.pd[0]]; };
+      var all = b.od.concat(of);
+      if (amount === dues && sameDay && !duesWord) pick = [sameDay];          // 방비와 같은 금액이어도 그날 지각비가 있으면 지각비
+      else if (amount === dues && b.od.length) pick = [b.od[0]];
+      else if (same && !duesWord) pick = [same];
       else if (all.length && sum(all) === amount) pick = all;
-      else if (b.of.length && sum(b.of) === amount) pick = b.of.slice();
+      else if (of.length && sum(of) === amount) pick = of.slice();
       else if (amount % dues === 0 && amount / dues <= b.od.length) pick = b.od.slice(0, amount / dues);
-      else if (amount === dues && b.pd.length) pick = [b.pd.filter(function (x) { return x.month === dt.slice(0, 7); })[0] || b.pd[0]];
-      else {
-        var pf = b.pf.filter(function (x) { return x.amount === amount; });
-        var before = pf.filter(function (x) { return x.date <= day; });
-        if (pf.length) pick = [before.length ? before[before.length - 1] : pf[0]];
-        else if (amount === dues && !m.meetOnly && !b.pre && !duesPaid(st, m.id, next)) { pick = [{ kind: 'dues', month: next, amount: dues, prepay: true }]; b.pre = true; }
-      }
+      else if (amount === dues && b.pd.length) pick = pdPick();
+      else if (pfSame.length) pick = [pfSame[pfSame.length - 1]];
+      else if (amount === dues && !m.meetOnly && !b.pre && !duesPaid(st, m.id, next)) { pick = [{ kind: 'dues', month: next, amount: dues, prepay: true }]; b.pre = true; }
       if (pick) {
         b.od = drop(b.od, pick); b.of = drop(b.of, pick); b.pd = drop(b.pd, pick); b.pf = drop(b.pf, pick);
         o.links = pick;
@@ -551,13 +563,22 @@ var Core = (function () {
         if (a.date < ctx.date || (a.date === ctx.date && ctx.time > st.settings.startTime))
           fail('출근 시간이 지난 날짜는 총무에게 요청하세요.');
       }
-      if (findExc(st, m.id, a.date)) fail('해당 날짜에 이미 등록된 사유가 있습니다.');
-      st.exceptions.push({ id: nid(st, 'e'), memberId: m.id, date: a.date, type: a.reason, note: String(a.note || '') });
-      var rec = findAtt(st, m.id, a.date);
-      if (rec && (rec.result === 'fee' || rec.result === 'duty')) {
-        dropDutyOf(st, rec);
-        rec.result = 'excused'; rec.fee = 0; rec.paid = false; rec.paidTx = '';
+      // 여러 날: a.to 까지의 평일(공휴일 제외)에 하루씩 등록한다. 이미 사유가 있는 날은 건너뛴다
+      var to = /^\d{4}-\d{2}-\d{2}$/.test(a.to || '') ? a.to : a.date, one = to === a.date, added = 0, d = a.date, n = 0;
+      if (to < a.date) fail('끝 날짜가 시작 날짜보다 빠릅니다.');
+      for (; d <= to; d = addDays(d, 1)) {
+        if (++n > 92) fail('한 번에 석 달까지만 등록할 수 있습니다.');
+        if (!one && !isWorkday(st, d)) continue;
+        if (findExc(st, m.id, d)) { if (one) fail('해당 날짜에 이미 등록된 사유가 있습니다.'); continue; }
+        st.exceptions.push({ id: nid(st, 'e'), memberId: m.id, date: d, type: a.reason, note: String(a.note || '') });
+        var rec = findAtt(st, m.id, d);
+        if (rec && (rec.result === 'fee' || rec.result === 'duty')) {
+          dropDutyOf(st, rec);
+          rec.result = 'excused'; rec.fee = 0; rec.paid = false; rec.paidTx = '';
+        }
+        added++;
       }
+      if (!added) fail('그 기간에 새로 등록할 평일이 없습니다.');
     },
     deleteException: function (st, a, ctx) {
       var e = null;
@@ -668,17 +689,17 @@ var Core = (function () {
         if (r.skip || r.dup) return;
         var t = {
           id: nid(st, 't'), datetime: r.datetime, amount: r.amount, balance: r.balance,
-          kind: r.amount < 0 ? '출금' : '입금', desc: r.desc, memo: '캡처',
+          kind: r.amount < 0 ? '출금' : '입금', desc: r.desc, memo: r.memo,
           cat: r.cat, memberId: r.memberId, month: '', key: r.key
         };
         r.links.forEach(function (l) {
           if (l.kind === 'dues') {
             if (!t.month) t.month = l.month;
             var ex = st.dues.filter(function (d) { return d.memberId === r.memberId && d.month === l.month; })[0];
-            if (ex) { if (!ex.txId) ex.txId = t.id; }
+            if (ex) { if (!ex.txId) ex.txId = '~' + t.id; }
             else st.dues.push({ memberId: r.memberId, month: l.month, txId: t.id });
           } else {
-            st.attendance.forEach(function (x) { if (x.id === l.id) { x.paid = true; x.paidTx = t.id; } });
+            st.attendance.forEach(function (x) { if (x.id === l.id) { if (x.paid && !x.paidTx) x.paidTx = '~' + t.id; else { x.paid = true; x.paidTx = t.id; } } });
           }
         });
         st.tx.push(t);
@@ -688,6 +709,46 @@ var Core = (function () {
       // 잔액을 못 읽은 거래는 바로 앞 거래의 잔액에서 이어 계산한다
       st.tx.forEach(function (t, i) { if (!t.balance && i > 0 && st.tx[i - 1].balance) t.balance = st.tx[i - 1].balance + t.amount; });
       st.lastImport = added;
+    },
+    deleteTx: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      dropTx(st, a.id);
+    },
+    /* 캡처·표로 넣은 거래를 모두 지운다. 그 거래로 납부 처리된 방비·지각비는 미납으로 돌아간다 */
+    clearCapture: function (st, a, ctx) {
+      needAdmin(st, ctx);
+      st.tx.filter(function (t) { return String(t.key).indexOf('c|') === 0; }).forEach(function (t) { dropTx(st, t.id); });
+    },
+    /* ---- 물품 주문 ---- */
+    addOrder: function (st, a, ctx) {
+      var m = member(st, ctx.actorId) || fail('구성원만 요청할 수 있습니다.');
+      var name = String(a.name || '').trim();
+      if (!name) fail('품목 이름을 적어 주세요.');
+      var s = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+      st.orders.push({
+        id: nid(st, 'o'), name: name.slice(0, 120), kind: s(a.kind, 20) || '기타', spec: s(a.spec, 200), qty: s(a.qty, 40),
+        price: Math.max(0, Math.round(+a.price) || 0), vendor: s(a.vendor, 500), note: s(a.note, 500), status: 'req',
+        reqBy: m.id, reqDate: ctx.date, orderBy: '', orderDate: '', recvBy: '', recvDate: '', place: '', prev: s(a.prev, 20)
+      });
+    },
+    orderStatus: function (st, a, ctx) {
+      var m = member(st, ctx.actorId) || fail('구성원만 바꿀 수 있습니다.');
+      var o = st.orders.filter(function (x) { return x.id === a.id; })[0] || fail('주문을 찾을 수 없습니다.');
+      if (['req', 'ordered', 'received', 'cancel'].indexOf(a.status) < 0) fail('상태를 알 수 없습니다.');
+      if (a.status === 'req') { o.orderBy = ''; o.orderDate = ''; o.recvBy = ''; o.recvDate = ''; }
+      if (a.status === 'ordered') { o.orderBy = m.id; o.orderDate = ctx.date; o.recvBy = ''; o.recvDate = ''; }
+      if (a.status === 'received') {
+        if (!o.orderDate) { o.orderBy = m.id; o.orderDate = ctx.date; }
+        o.recvBy = m.id; o.recvDate = ctx.date;
+        if (a.place) o.place = String(a.place).trim().slice(0, 100);
+      }
+      o.status = a.status;
+    },
+    deleteOrder: function (st, a, ctx) {
+      var o = st.orders.filter(function (x) { return x.id === a.id; })[0];
+      if (!o) return;
+      if (!isAdmin(st, ctx.actorId) && !(o.reqBy === ctx.actorId && (o.status === 'req' || o.status === 'cancel'))) fail('요청한 사람(주문 전)이나 총무만 지울 수 있습니다.');
+      st.orders = st.orders.filter(function (x) { return x.id !== a.id; });
     },
     importTx: function (st, a, ctx) {
       needAdmin(st, ctx);
@@ -737,6 +798,7 @@ var Core = (function () {
     if (!h) fail('알 수 없는 동작: ' + action.type);
     delete st.lastImport;
     st.deposits = st.deposits || [];
+    st.orders = st.orders || [];
     var def = initState(ctx.date).settings; // 예전에 저장된 데이터에 없는 새 설정은 기본값으로 채운다
     Object.keys(def).forEach(function (k) { if (!(k in st.settings)) st.settings[k] = def[k]; });
     DENY_ADMIN = !!ctx.noAdmin;
@@ -908,6 +970,8 @@ var m = mem(id);
       var d = Core.pendingDuty(S, m.id);
       if (d) out.push({ quiet: true, cls: 'warn', text: '당번 예정: ' + weekLabel(d.week) + ' (' + dutyWhy(d) + '). 수행 전에 또 지각하면 지각비가 부과됩니다.' });
     }
+    var reqs = (S.orders || []).filter(function (o) { return o.status === 'req'; }).length;
+    if (reqs) out.push({ quiet: true, cls: 'info', text: '물품 주문 요청 ' + reqs + '건이 주문을 기다립니다 — 주문 탭' });
     if (admin() && S.members.length) {
       var un = S.tx.filter(function (t) { return t.amount > 0 && !t.cat; }).length;
       if (un) out.push({ cls: 'info', text: '[총무] 미분류 입금 ' + un + '건 — 장부 탭에서 분류하세요.' });
@@ -935,13 +999,13 @@ var m = mem(id);
     // 설정은 총무에게만 보인다 (구성원이 아직 없을 때는 첫 등록을 위해 보인다)
     var canSet = admin() || !S.members.length;
     if (tab === 'set' && !canSet) tab = 'home';
-    var tabs = [['home', '일정'], ['att', '출근기록'], ['meet', '랩미팅'], ['dues', '방비·정산'], ['ledger', '장부']];
+    var tabs = [['home', '일정'], ['att', '출근기록'], ['meet', '랩미팅'], ['ord', '주문'], ['dues', '방비·정산'], ['ledger', '장부']];
     if (canSet) tabs.push(['set', '설정']);
     $('#nav').innerHTML = tabs.map(function (t) {
       return '<button data-a="tab" data-t="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] +
         (t[0] === 'home' && alerts ? '<span class="dot">' + alerts + '</span>' : '') + '</button>';
     }).join('');
-    $('#main').innerHTML = ({ home: vHome, att: vAtt, meet: vMeet, dues: vDues, ledger: vLedger, set: vSet })[tab]();
+    $('#main').innerHTML = ({ home: vHome, att: vAtt, meet: vMeet, ord: vOrders, dues: vDues, ledger: vLedger, set: vSet })[tab]();
   }
 
   function vHome() {
@@ -1021,11 +1085,12 @@ var m = mem(id);
     h += '<div class="card"><h2>휴가·병가·출장·사전통보 등록</h2>';
     if (!me) h += '<div class="sub">내 이름을 먼저 선택하세요.</div>';
     else h += '<div class="row"><label class="f">구성원<select id="ex-m">' + memberOptions(me, !admin()) + '</select></label>' +
-      '<label class="f">날짜<input type="date" id="ex-d" value="' + c.date + '"></label>' +
+      '<label class="f">날짜 (시작)<input type="date" id="ex-d" value="' + c.date + '"></label>' +
+      '<label class="f">끝 날짜 (하루면 비움)<input type="date" id="ex-d2"></label>' +
       '<label class="f">사유<select id="ex-t">' + Object.keys(Core.EXC).map(function (k) { return '<option value="' + k + '">' + Core.EXC[k] + '</option>'; }).join('') + '</select></label>' +
       '<label class="f grow">메모<input id="ex-n" placeholder="선택 사항" style="width:100%"></label>' +
       '<button class="btn pri" data-a="addExc" style="align-self:flex-end">등록</button></div>' +
-      '<div class="sub" style="margin-top:6px">사전통보는 전날 자정까지, 휴가·병가·출장은 당일 출근 시간 전까지 본인이 등록할 수 있습니다. 그 이후와 지난 날짜는 총무가 등록합니다.</div>';
+      '<div class="sub" style="margin-top:6px">사전통보는 전날 자정까지, 휴가·병가·출장은 당일 출근 시간 전까지 본인이 등록할 수 있습니다. 그 이후와 지난 날짜는 총무가 등록합니다. 끝 날짜를 넣으면 그 사이의 평일에 한 번에 등록됩니다(주말·공휴일 제외).</div>';
     var exs = S.exceptions.filter(function (e) { return e.date.slice(0, 7) === viewMonth; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
     if (exs.length) h += '<ul class="list" style="margin-top:8px">' + exs.map(function (e) {
       var can = admin() || (e.memberId === me && e.date > c.date);
@@ -1147,7 +1212,7 @@ var m = mem(id);
         (admin() ? '<button class="btn sm" data-a="feePaid" data-id="' + a.id + '">정산 완료</button>' : '') + '</li>';
     }).join('') + '</ul>' : '<div class="empty">미정산 지각비가 없습니다.</div>') + '</div>';
 
-    var duties = S.duties.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 20);
+    var duties = S.duties.slice().sort(function (a, b) { var x = a.date + '|' + (a.week || ''), y = b.date + '|' + (b.week || ''); return x < y ? -1 : x > y ? 1 : 0; }).slice(-20); // 오래된 것이 위, 최근에 걸린 사람이 맨 아래
     h += '<div class="card"><h2>당번 내역</h2>' + (duties.length ? '<ul class="list">' + duties.map(function (d) {
       return '<li><span class="grow">' + esc(nameOf(d.memberId)) + ' <span class="sub">' + dutyWhy(d) + ' · 예정 ' + weekLabel(d.week) + '</span></span>' +
         (d.done ? '<span class="chip off">' + dayLabel(d.doneDate) + ' 수행</span>' : admin() ? '<button class="btn sm" data-a="dutyDone" data-id="' + d.id + '">수행 완료</button>' : '<span class="chip duty">대기</span>') +
@@ -1162,6 +1227,60 @@ var m = mem(id);
     return h;
   }
 
+  /* ---- 물품 주문 ---- */
+  var ORD_ST = { req: '요청', ordered: '주문완료', received: '수령완료', cancel: '취소' };
+  var ORD_CLS = { req: 'late', ordered: 'duty', received: 'ok', cancel: 'off' };
+  var ORD_KINDS = ['시약', '소모품', '기구·장비', '기타'];
+  var ordQ = '', ordF = 'all';
+  function ordKey(s) { return String(s || '').toLowerCase().replace(/\s/g, ''); }
+  function ordListHtml() {
+    var all = S.orders || [], q = ordKey(ordQ);
+    var list = all.filter(function (o) {
+      if (ordF !== 'all' && o.status !== ordF) return false;
+      return !q || ordKey([o.name, o.kind, o.spec, o.vendor, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0;
+    }).sort(function (a, b) { return a.reqDate < b.reqDate ? 1 : a.reqDate > b.reqDate ? -1 : (+b.id.slice(1)) - (+a.id.slice(1)); });
+    if (!list.length) return '<div class="empty">' + (all.length ? '조건에 맞는 주문이 없습니다.' : '아직 주문 요청이 없습니다.') + '</div>';
+    return '<ul class="list">' + list.slice(0, 200).map(function (o) {
+      var past = all.filter(function (x) { return x.id !== o.id && x.orderDate && ordKey(x.name) === ordKey(o.name) && (x.status === 'ordered' || x.status === 'received'); })
+        .map(function (x) { return x.orderDate; }).sort();
+      var info = [o.spec, o.qty ? '수량 ' + o.qty : '', o.price ? won(o.price) : ''].filter(Boolean).map(esc);
+      if (o.vendor) info.push(/^https?:\/\//.test(o.vendor) ? '<a href="' + esc(o.vendor) + '" target="_blank" rel="noopener">구매 링크</a>' : esc(o.vendor));
+      var who = ['요청 ' + nameOf(o.reqBy) + ' ' + md(o.reqDate)];
+      if (o.orderDate) who.push('주문 ' + nameOf(o.orderBy) + ' ' + md(o.orderDate));
+      if (o.recvDate) who.push('수령 ' + nameOf(o.recvBy) + ' ' + md(o.recvDate));
+      if (o.place) who.push('보관: ' + o.place);
+      var b = '', id = ' data-id="' + o.id + '"';
+      if (mem(me)) {
+        if (o.status === 'req') b += '<button class="btn sm pri" data-a="ordSt" data-s="ordered"' + id + '>주문완료</button><button class="btn sm" data-a="ordSt" data-s="cancel"' + id + '>취소</button>';
+        if (o.status === 'ordered') b += '<input id="op-' + o.id + '" placeholder="보관 위치 (선택)" style="width:130px"><button class="btn sm pri" data-a="ordSt" data-s="received"' + id + '>수령완료</button><button class="btn sm" data-a="ordSt" data-s="req"' + id + '>주문 전으로</button>';
+        if (o.status === 'received' || o.status === 'cancel') b += '<button class="btn sm" data-a="ordRe"' + id + '>재주문</button>';
+        if (admin() || (o.reqBy === me && (o.status === 'req' || o.status === 'cancel'))) b += '<button class="btn sm" style="color:var(--late)" data-a="ordDel"' + id + '>삭제</button>';
+      }
+      return '<li style="display:block"><div class="row" style="gap:6px"><b>' + esc(o.name) + '</b><span class="chip off">' + esc(o.kind) + '</span><span class="chip ' + ORD_CLS[o.status] + '">' + ORD_ST[o.status] + '</span></div>' +
+        (info.length ? '<div class="sub">' + info.join(' · ') + '</div>' : '') + (o.note ? '<div class="sub">' + esc(o.note) + '</div>' : '') +
+        '<div class="sub">' + esc(who.join(' · ')) + (past.length ? ' · 이전 주문 ' + past.length + '회 (최근 ' + md(past[past.length - 1]) + ')' : '') + '</div>' +
+        (b ? '<div class="row" style="margin-top:6px;gap:6px">' + b + '</div>' : '') + '</li>';
+    }).join('') + '</ul>';
+  }
+  function vOrders() {
+    var all = S.orders || [], h = '', n = function (s) { return all.filter(function (o) { return o.status === s; }).length; };
+    if (mem(me)) h += '<div class="card"><h2>주문 요청</h2><div class="row">' +
+      '<label class="f grow">품목 이름<input id="ord-n" placeholder="예: Ethanol 99.5% 1L" style="width:100%"></label>' +
+      '<label class="f">종류<select id="ord-k">' + ORD_KINDS.map(function (k) { return '<option>' + k + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">수량<input id="ord-c" placeholder="예: 2병" style="width:90px"></label></div>' +
+      '<div class="row" style="margin-top:6px"><label class="f grow">제조사·규격·Cat. No.<input id="ord-s" placeholder="예: Sigma-Aldrich 459836" style="width:100%"></label>' +
+      '<label class="f">예상 금액(원)<input id="ord-p" type="number" min="0" style="width:110px"></label></div>' +
+      '<div class="row" style="margin-top:6px"><label class="f grow">구매처 또는 링크<input id="ord-v" placeholder="https://… 또는 업체 이름" style="width:100%"></label></div>' +
+      '<div class="row" style="margin-top:6px"><label class="f grow">메모<input id="ord-m" placeholder="용도, 급한 정도 등" style="width:100%"></label>' +
+      '<button class="btn pri" data-a="addOrder" style="align-self:flex-end">요청</button></div></div>';
+    h += '<div class="card"><h2>주문 목록<small>' + all.length + '건</small></h2>' +
+      '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목, 제조사·Cat. No., 구매처, 보관 위치, 요청자" style="width:100%">' +
+      '<div class="row" style="margin:8px 0;gap:6px">' + [['all', '전체 ' + all.length], ['req', '요청 ' + n('req')], ['ordered', '주문완료 ' + n('ordered')], ['received', '수령완료 ' + n('received')], ['cancel', '취소 ' + n('cancel')]].map(function (x) {
+        return '<button class="btn sm' + (ordF === x[0] ? ' pri' : '') + '" data-a="ordF" data-f="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '</div><div id="ord-list">' + ordListHtml() + '</div></div>';
+    return h;
+  }
+
   var CATS = { '': '미분류', dues: '방비', late: '지각비', other: '기타 수입', expense: '지출' };
   function vLedger() {
     var bal = balance(), h = '';
@@ -1170,6 +1289,11 @@ var m = mem(id);
     h += '<div class="card"><h2>거래내역 캡처 올리기</h2>' +
       '<div class="row"><input type="file" id="cap-file" accept="image/*"><span class="sub">또는 캡처한 뒤 이 화면에서 Ctrl+V</span></div>' +
       '<div class="sub" style="margin-top:6px">카카오뱅크 거래내역 화면을 캡처해 올리면 거래를 읽어 장부에 기록하고, 구성원 입금은 방비·지각비 납부로 함께 처리한 뒤 남은 미납을 보여 줍니다. 이미 기록한 거래는 건너뜁니다. 이미지는 이 기기 안에서만 처리됩니다.</div>' +
+      (admin() ? '<details style="margin-top:10px"' + (cap.tbl ? ' open' : '') + '><summary class="sub">캡처가 잘못 읽히면: AI가 만든 표 붙여넣기</summary>' +
+        '<div class="sub" style="margin:6px 0">캡처를 Claude·ChatGPT 같은 AI에 올리고 아래 요청문을 같이 보낸 뒤, 받은 표를 그대로 붙여넣으세요.</div>' +
+        '<textarea readonly rows="3" onclick="this.select()">' + esc(AI_ASK) + '</textarea>' +
+        '<textarea id="tbl-text" rows="5" style="margin-top:6px" placeholder="2026-12-22 | 10:04 | 김한길 | 2000 | 701838 |"></textarea>' +
+        '<button class="btn" data-a="tblRead" style="margin-top:6px">표 읽기</button></details>' : '') +
       capHtml() + '</div>';
 
     var by = {};
@@ -1196,8 +1320,8 @@ var m = mem(id);
         who = t.memberId ? esc(nameOf(t.memberId)) : '-';
       }
       return '<tr><td>' + esc(t.datetime.slice(5, 16)) + '</td><td style="text-align:left">' + esc(t.desc) + (t.memo ? ' <span class="sub">' + esc(t.memo) + '</span>' : '') + (t.month ? ' <span class="sub">(' + esc(t.month) + ')</span>' : '') + '</td>' +
-        '<td class="num" style="color:' + (t.amount < 0 ? 'var(--late)' : 'var(--ok)') + '">' + (t.amount > 0 ? '+' : '') + Number(t.amount).toLocaleString('ko-KR') + '</td><td>' + cat + '</td><td>' + who + '</td></tr>';
-    }).join('') + '</table></div>' : '<div class="empty">거래내역이 없습니다.</div>') + '</div>';
+        '<td class="num" style="color:' + (t.amount < 0 ? 'var(--late)' : 'var(--ok)') + '">' + (t.amount > 0 ? '+' : '') + Number(t.amount).toLocaleString('ko-KR') + '</td><td>' + cat + '</td><td>' + who + (admin() ? ' <button class="btn sm" style="color:var(--late)" data-a="txDel" data-id="' + t.id + '">삭제</button>' : '') + '</td></tr>';
+    }).join('') + '</table></div>' + (admin() ? '<button class="btn" data-a="txClear" style="margin-top:10px;color:var(--late)">캡처·표로 넣은 거래 모두 지우기</button>' : '') : '<div class="empty">거래내역이 없습니다.</div>') + '</div>';
     return h;
   }
 
@@ -1298,8 +1422,13 @@ var m = mem(id);
       var rest = bal ? flat.replace(bal[0], '') : flat;
       var am = rest.match(/([\-−–—+])?(\d[\d,.]*)원/);
       var clean = function (s) { return s.replace(/\d{1,2}:\d{2}(:\d{2})?/g, '').replace(/\d{4}[.\-\/]\d{1,2}[.\-\/]\d{1,2}/g, '').replace(/^\d{1,2}[.\/]\d{1,2}\.?/, '').replace(/^[\s|·.,+\-:]+|[\s|·.,+\-:]+$/g, ''); };
+      // 카카오뱅크는 "내용 금액" 줄 바로 아래에 "시각 메모 잔액" 줄이 온다. "잔액"이라는 글자가 없어도 그 줄의 금액은 잔액이다
+      if (am && num(am[2]) && tm && cur && !cur.time && !cur.balance && !bal) {
+        cur.time = p2(+tm[1]) + ':' + tm[2]; cur.balance = (neg(am[1]) ? -1 : 1) * num(am[2]); cur.memo = clean(rest.slice(0, am.index));
+        return;
+      }
       if (am && num(am[2])) {
-        cur = { date: date, time: tm ? p2(+tm[1]) + ':' + tm[2] : '', desc: clean(rest.slice(0, am.index)) || pend, amount: (neg(am[1]) ? -1 : 1) * num(am[2]), balance: bal ? (neg(bal[1]) ? -1 : 1) * num(bal[2]) : 0 };
+        cur = { memo: '', date: date, time: tm ? p2(+tm[1]) + ':' + tm[2] : '', desc: clean(rest.slice(0, am.index)) || pend, amount: (neg(am[1]) ? -1 : 1) * num(am[2]), balance: bal ? (neg(bal[1]) ? -1 : 1) * num(bal[2]) : 0 };
         pend = ''; out.push(cur);
         return;
       }
@@ -1310,12 +1439,33 @@ var m = mem(id);
       var txt = clean(rest);
       if (/[가-힣A-Za-z]{2,}/.test(txt) && !/^\d/.test(txt)) pend = txt; // 금액 없이 내용만 있는 줄: 다음 거래의 내용일 수 있다
     });
-    return out.map(function (r) { return { datetime: r.date ? r.date + (r.time ? ' ' + r.time : '') : '', amount: r.amount, balance: r.balance, desc: r.desc }; });
+    return out.map(function (r) { return { datetime: r.date ? r.date + (r.time ? ' ' + r.time : '') : '', amount: r.amount, balance: r.balance, desc: r.desc, memo: r.memo || '' }; });
+  }
+  function capRows() { return cap.rows || parseCapture(cap.text); }
+  var AI_ASK = '이 카카오뱅크 거래내역 캡처를 표로 옮겨 줘. 한 줄에 거래 하나씩, "날짜(YYYY-MM-DD) | 시각(HH:MM) | 내용 | 금액 | 잔액 | 메모" 형식으로. 금액과 잔액은 쉼표 없이 숫자만 쓰고, 출금은 금액 앞에 -를 붙여. 머리글이나 설명 없이 거래 줄만 써 줘.';
+  /* AI가 만든 표(한 줄에 거래 하나, | 또는 탭으로 구분)를 읽는다 */
+  function parseTable(text) {
+    var today = nowCtx().date, out = [];
+    String(text || '').split(/\n/).forEach(function (ln) {
+      var cells = ln.split(/\t|\|/).map(function (s) { return s.trim(); }).filter(function (s) { return s && !/^[-:\s]+$/.test(s); });
+      var date = '', time = '', nums = [], texts = [];
+      cells.forEach(function (c) {
+        var d = c.match(/^(\d{4})[-.\/]\s*(\d{1,2})[-.\/]\s*(\d{1,2})\.?(?:\s+(\d{1,2}):(\d{2}))?/), s = c.match(/^(\d{1,2})[-.\/](\d{1,2})\.?$/), t = c.match(/^(\d{1,2}):(\d{2})(:\d{2})?$/);
+        if (!date && d) { date = d[1] + '-' + p2(+d[2]) + '-' + p2(+d[3]); if (d[4]) time = p2(+d[4]) + ':' + d[5]; }
+        else if (!date && s) { date = today.slice(0, 4) + '-' + p2(+s[1]) + '-' + p2(+s[2]); if (date > today) date = (+today.slice(0, 4) - 1) + date.slice(4); }
+        else if (!time && t) time = p2(+t[1]) + ':' + t[2];
+        else if (/^[+\-−–—]?\s*\d[\d,]*\s*원?$/.test(c)) nums.push((/^[\-−–—]/.test(c) ? -1 : 1) * (+c.replace(/\D/g, '') || 0));
+        else texts.push(c);
+      });
+      if (!date || !nums.length || !nums[0]) return;
+      out.push({ datetime: date + (time ? ' ' + time : ''), amount: nums[0], balance: nums.length > 1 ? nums[1] : 0, desc: texts[0] || '', memo: texts.slice(1).join(' ') });
+    });
+    return out;
   }
   function capHtml() {
     if (cap.busy) return '<div class="alert info" id="cap-status" style="margin-top:10px">인식 준비 중…</div>';
-    if (cap.text == null) return '';
-    var plan = Core.planCapture(S, parseCapture(cap.text), nowCtx().date);
+    if (cap.text == null && !cap.rows) return '';
+    var plan = Core.planCapture(S, capRows(), nowCtx().date);
     var fresh = plan.rows.filter(function (r) { return !r.dup && !r.skip; }), dup = plan.rows.filter(function (r) { return r.dup; }).length, bad = plan.rows.filter(function (r) { return r.skip; }).length;
     var paid = 0; fresh.forEach(function (r) { paid += r.links.filter(function (l) { return !l.already; }).length; });
     var leftSum = plan.left.reduce(function (s, x) { return s + x.amount; }, 0);
@@ -1338,8 +1488,8 @@ var m = mem(id);
     h += '<div class="row" style="margin-top:10px">' + (admin() && fresh.length ? '<button class="btn pri" data-a="capApply">장부에 기록하고 납부 처리 (' + fresh.length + '건)</button>' : '') +
       '<button class="btn" data-a="capClear">닫기</button></div>' +
       (admin() ? '' : '<div class="sub" style="margin-top:6px">장부 기록과 납부 처리는 총무가 합니다. 여기서는 확인만 됩니다.</div>') +
-      '<details style="margin-top:8px"><summary class="sub">인식된 글자 보기·고치기 (이름·금액·날짜가 잘못 읽혔을 때)</summary>' +
-      '<textarea id="cap-text">' + esc(cap.text) + '</textarea><button class="btn" data-a="capRe" style="margin-top:6px">고친 글자로 다시 읽기</button></details>';
+      (cap.rows ? '' : '<details style="margin-top:8px"><summary class="sub">인식된 글자 보기·고치기 (이름·금액·날짜가 잘못 읽혔을 때)</summary>' +
+      '<textarea id="cap-text">' + esc(cap.text) + '</textarea><button class="btn" data-a="capRe" style="margin-top:6px">고친 글자로 다시 읽기</button></details>');
     return h;
   }
 
@@ -1384,9 +1534,29 @@ var m = mem(id);
     seed: function () { if (!S.members.length) seed(); else ask('지금 데이터를 지우고 예시 데이터로 바꿀까요?', seed); },
     checkin: function () { act({ type: 'checkIn', memberId: me }, '출근 체크했습니다.'); },
     capRe: function () { cap = { busy: false, text: val('cap-text') }; render(); },
+    tblRead: function () {
+      var rows = parseTable(val('tbl-text'));
+      if (!rows.length) return toast('표에서 거래를 찾지 못했습니다. 한 줄에 "날짜 | 시각 | 내용 | 금액 | 잔액" 형식인지 확인하세요.');
+      cap = { busy: false, text: null, rows: rows, tbl: true }; render();
+    },
+    txDel: function (d) { ask('이 거래를 장부에서 지울까요? 이 거래로 납부 처리된 방비·지각비는 미납으로 돌아갑니다.', function () { act({ type: 'deleteTx', id: d.id }, '거래를 지웠습니다.'); }); },
+    txClear: function () { ask('캡처·표로 넣은 거래를 모두 지울까요? 그 거래로 납부 처리된 방비·지각비는 미납으로 돌아갑니다.', function () { act({ type: 'clearCapture' }, '모두 지웠습니다.'); }); },
+    addOrder: function () {
+      var a = { type: 'addOrder', name: val('ord-n'), kind: val('ord-k'), spec: val('ord-s'), qty: val('ord-c'), price: val('ord-p'), vendor: val('ord-v'), note: val('ord-m') };
+      var go = function () { act(a, '주문 요청을 올렸습니다.'); };
+      var dup = (S.orders || []).filter(function (o) { return ordKey(o.name) === ordKey(a.name) && (o.status === 'req' || o.status === 'ordered'); })[0];
+      if (a.name.trim() && dup) ask('같은 품목이 이미 "' + ORD_ST[dup.status] + '" 상태로 있습니다 (' + nameOf(dup.reqBy) + ', ' + md(dup.reqDate) + '). 그래도 요청할까요?', go); else go();
+    },
+    ordSt: function (d) { act({ type: 'orderStatus', id: d.id, status: d.s, place: val('op-' + d.id) }, ORD_ST[d.s] + '(으)로 바꿨습니다.'); },
+    ordRe: function (d) {
+      var o = (S.orders || []).filter(function (x) { return x.id === d.id; })[0];
+      if (o) act({ type: 'addOrder', name: o.name, kind: o.kind, spec: o.spec, qty: o.qty, price: o.price, vendor: o.vendor, note: o.note, prev: o.id }, '재주문 요청을 올렸습니다.');
+    },
+    ordDel: function (d) { ask('이 주문 기록을 지울까요?', function () { act({ type: 'deleteOrder', id: d.id }, '지웠습니다.'); }); },
+    ordF: function (d) { ordF = d.f; render(); },
     capClear: function () { cap = { busy: false, text: null }; render(); },
     capApply: function () {
-      act({ type: 'capture', rows: parseCapture(cap.text) }).then(function (ok) {
+      act({ type: 'capture', rows: capRows() }).then(function (ok) {
         if (!ok) return;
         cap = { busy: false, text: null }; render();
         toast('거래 ' + (S.lastImport || 0) + '건을 장부에 기록하고 납부 처리했습니다.');
@@ -1397,7 +1567,7 @@ var m = mem(id);
       if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
       viewMonth = y + '-' + p2(m); render();
     },
-    addExc: function () { act({ type: 'addException', memberId: val('ex-m'), date: val('ex-d'), reason: val('ex-t'), note: val('ex-n') }, '등록했습니다.'); },
+    addExc: function () { act({ type: 'addException', memberId: val('ex-m'), date: val('ex-d'), to: val('ex-d2'), reason: val('ex-t'), note: val('ex-n') }, '등록했습니다.'); },
     delExc: function (d) { act({ type: 'deleteException', id: d.id }, '삭제했습니다.'); },
     manual: function () { act({ type: 'manualAttendance', memberId: val('ma-m'), date: val('ma-d'), time: val('ma-t') }, '저장했습니다.'); },
     dues: function (d) { act({ type: 'setDues', memberId: d.m, month: d.month, paid: !!d.paid }); },
@@ -1462,6 +1632,9 @@ var m = mem(id);
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-a]');
     if (b && !b.disabled && A[b.dataset.a]) A[b.dataset.a](b.dataset, b);
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'ord-q') { ordQ = e.target.value; $('#ord-list').innerHTML = ordListHtml(); } // 검색어를 칠 때 목록만 다시 그린다 (입력 칸은 그대로)
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
@@ -1530,7 +1703,7 @@ var m = mem(id);
     });
   }
   boot();
-  window.__lab = { state: function () { return S; }, parseCapture: parseCapture, runOcr: runOcr, cap: function () { return cap; }, setCap: function (t) { cap = { busy: false, text: t }; render(); } };
+  window.__lab = { state: function () { return S; }, parseCapture: parseCapture, parseTable: parseTable, runOcr: runOcr, cap: function () { return cap; }, setCap: function (t) { cap = { busy: false, text: t }; render(); } };
 })();
 </script>
 </body>
