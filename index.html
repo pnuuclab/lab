@@ -935,8 +935,8 @@ var m = mem(id);
   } : API ? {
     // 쿠키 없이 호출하므로 브라우저의 구글 로그인 상태와 무관하게 동작한다
     load: function () { return remote(fetch(API + '?api=load&u=' + encodeURIComponent(UKEY) + '&a=' + encodeURIComponent(AKEY), { credentials: 'omit' })); },
-    act: function (a) {
-      return remote(fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ u: UKEY, a: AKEY, action: a }) }));
+    act: function (a, keep) { // keep: 화면을 닫아도 요청이 끝까지 가게 한다 (출근 체크처럼 작은 요청에만 쓸 수 있다)
+      return remote(fetch(API, { method: 'POST', credentials: 'omit', keepalive: !!keep, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ u: UKEY, a: AKEY, action: a }) }));
     }
   } : {
     load: function () {
@@ -972,12 +972,54 @@ var m = mem(id);
         if (tab === 'ord' && !busy && !typing) render();
       }).catch(function (e) { ordBusy = false; if (S && S.orders === undefined) toast('주문 기록을 불러오지 못했습니다. ' + (e.message || '')); });
   }
+  /* 지난번에 본 화면을 이 브라우저에 적어 두었다가, 다음에 열 때 서버를 기다리지 않고 바로 보여 준다 */
+  var CK = 'labmgr.cache.v1.' + UKEY + (AKEY ? '.a' : '');
+  function saveCache() {
+    if (IS_GAS || !API || !S) return;
+    try {
+      var c = JSON.parse(JSON.stringify(S)); delete c.orders; delete c.itemMeta;
+      localStorage.setItem(CK, JSON.stringify({ me: me, state: c }));
+    } catch (x) {}
+  }
+  function readCache() {
+    if (IS_GAS || !API) return null;
+    try { var c = JSON.parse(localStorage.getItem(CK)); return c && c.state && c.state.members && c.state.settings ? c : null; } catch (x) { return null; }
+  }
+  function isTyping() { var e = document.activeElement; return !!(e && /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && e.value); }
+  function saving(on) {
+    var e = document.getElementById('saving');
+    if (!on) { if (e) e.remove(); return; }
+    if (e) return;
+    e = document.createElement('div'); e.id = 'saving'; e.textContent = '저장 중…';
+    e.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(17,24,39,.85);color:#fff;font-size:12px;padding:5px 12px;border-radius:999px;z-index:900';
+    document.body.appendChild(e);
+  }
+  /* 출근 체크: 누르는 즉시 화면에 반영하고 저장은 뒤에서 한다. 기록되는 시각은 서버가 받은 시각이며, 저장에 실패하면 되돌리고 알린다 */
+  function doCheckin() {
+    var action = { type: 'checkIn', memberId: me, actorId: me };
+    if (IS_GAS || !API || S.settings.labLat !== '') return act(action, '출근 체크했습니다.');
+    if (busy) return;
+    var prev = S, st, c = nowCtx();
+    c.actorId = me; c.light = true;
+    try { st = JSON.parse(JSON.stringify(S)); Core.apply(st, action, c); } catch (e) { toast(e.message || String(e)); return; }
+    if (prev.orders === undefined) { delete st.orders; delete st.itemMeta; }
+    busy = true; S = st; render(); saving(true); toast('출근 체크했습니다.');
+    Api.act(action, true).then(function (sv) {
+      busy = false; saving(false); S = keepOrders(sv); saveCache(); render();
+    }, function (e) {
+      busy = false; saving(false); S = prev; render();
+      var msg = e.message || String(e);
+      Api.load().then(function (sv) { S = keepOrders(sv); saveCache(); render(); }, function () {});
+      if (/이미/.test(msg)) toast(msg);
+      else ask('출근 체크가 저장되지 않았습니다.\n(' + msg + ')\n\n다시 시도할까요?', doCheckin);
+    });
+  }
   function act(action, okMsg) {
     if (busy) return Promise.resolve(false);
     busy = true;
     action.actorId = me;
     return Api.act(action).then(function (st) {
-      busy = false; S = keepOrders(st); render();
+      busy = false; S = keepOrders(st); saveCache(); render();
       if (okMsg) toast(okMsg);
       return true;
     }, function (e) { busy = false; toast(e.message || String(e)); return false; });
@@ -1810,7 +1852,7 @@ var m = mem(id);
   var A = {
     tab: function (d) { tab = d.t; if (tab === 'ord') loadOrders(); render(); window.scrollTo(0, 0); },
     seed: function () { if (!S.members.length) seed(); else ask('지금 데이터를 지우고 예시 데이터로 바꿀까요?', seed); },
-    checkin: function () { act({ type: 'checkIn', memberId: me }, '출근 체크했습니다.'); },
+    checkin: function () { doCheckin(); },
     capRe: function () { cap = { busy: false, text: val('cap-text') }; render(); },
     tblRead: function () {
       var rows = parseTable(val('tbl-text'));
@@ -1996,11 +2038,17 @@ var m = mem(id);
     });
   }
   function boot() {
+    var cached = readCache();
+    if (cached) { S = cached.state; me = cached.me || ''; render(); } // 지난번 화면을 먼저 보여 주고, 아래에서 받은 새 내용으로 바꾼다
     Promise.all([Api.load(), linkedMe()]).then(function (r) {
-      S = r[0];
+      if (busy) return; // 그 사이 누른 동작이 저장되는 중이면, 그 응답이 최신 내용을 가져온다
+      S = keepOrders(r[0]);
       if (r[1] && mem(r[1])) { me = r[1]; LOCKED = !LOCAL; try { localStorage.setItem('labmgr.me', me); } catch (x) {} }
-      render();
+      saveCache();
+      if (!(cached && isTyping())) render();
     }, function (e) {
+      if (cached && /^서버에 연결/.test(e.message || '')) { toast('서버에 연결하지 못해 지난번 내용을 보여 드립니다.'); return; }
+      if (cached) { try { localStorage.removeItem(CK); } catch (x) {} S = null; }
       $('#main').innerHTML = '<div class="card">데이터를 불러오지 못했습니다: ' + esc(e.message) + '</div>' +
         (API && false ? '<div class="card"><h2>접근 코드</h2><div class="sub">총무에게 받은 주소로 열면 자동으로 들어갑니다. 코드만 받았다면 아래에 적으세요.</div>' +
           '<div class="row" style="margin-top:8px"><input id="key-in" class="grow" placeholder="접근 코드"><button class="btn pri" id="key-ok">확인</button></div></div>' : '');
