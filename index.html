@@ -742,7 +742,7 @@ var Core = (function () {
         var who = st.members.filter(function (m) { return m.name === r.r; })[0];
         st.orders.push({
           id: 'h' + (base + i + 1), name: s(r.n, 160), kind: s(r.k, 20) || '기타', vendor: s(r.v, 80), cat: s(r.c, 60), size: s(r.s, 60), qty: s(r.q, 40),
-          price: Math.max(0, Math.round(+r.p) || 0), link: '', note: who || !r.r ? '' : s('요청: ' + r.r, 100), status: 'received',
+          price: Math.max(0, Math.round(+r.p) || 0), link: '', note: s(r.m, 300) || (who || !r.r ? '' : s('요청: ' + r.r, 100)), status: 'received',
           reqBy: who ? who.id : '', reqDate: r.d, orderBy: '', orderDate: r.d, recvBy: '', recvDate: r.d, place: '', prev: ''
         });
       });
@@ -1286,11 +1286,15 @@ var m = mem(id);
   var ORD_KINDS = ['시약', '소모품', '기타'];
   var ordQ = '', ordF = 'all', ordKind = '시약', ordView = 'item', ordSort = 'recent', ordOpen = '';
   function ordKey(s) { return String(s || '').toLowerCase().replace(/\s/g, ''); }
-  // 같은 품목인지: 회사(구매처)가 같고 Cat. No.가 같으면 같은 품목. Cat. No.가 없으면 이름으로 본다. 이름이 같아도 회사가 다르면 다른 품목이다
-  function ordItemKey(o) {
-    var c = String(o.cat || '').toLowerCase().replace(/[^0-9a-z]/g, '').replace(/^000/, '');
-    return ordKey(o.vendor) + '|' + (c.length >= 4 ? c : ordKey(o.name));
-  }
+  // 같은 품목인지: 회사(구매처)와 품목 이름이 같으면 같은 품목. 이름이 같아도 회사가 다르면 다른 품목이다
+  function ordItemKey(o) { return ordKey(o.vendor) + '|' + ordKey(o.name); }
+  // 소모품 분류 (이름으로 추정). 위에서부터 먼저 맞는 것
+  var ORD_CATS = [['주사기·니들', /syringe|시린지|주사/i], ['팁', /팁|pipet|tips\b/i], ['튜브', /튜브|tube/i], ['바이알', /바이알|vial|septa|셉타/i], ['장갑·와이퍼', /장갑|glove|와이프|와이퍼|킴테크|타올/i],
+    ['필터·멤브레인', /필터|멤브레인|filter|membrane|여과지|mesh|메시|screen/i], ['큐벳·글라스·그리드', /큐벳|cuvette|cell |글라스|glass|그리드|grid/i],
+    ['초자·용기', /플라스크|flask|비커|비이커|beaker|bottle|병|cylinder|funnel|깔대기|디쉬|dish|crucible|boat|보트|liner/i],
+    ['교반·도구', /stir|spin ?bar|스핀바|마그네틱|spatula|스패츌러|forcep|brush|솔|rack|랙|clamp|클램프|stopper|cork/i]];
+  function ordCat(name) { for (var i = 0; i < ORD_CATS.length; i++) if (ORD_CATS[i][1].test(name)) return ORD_CATS[i][0]; return '기타'; }
+  var ordCatF = '';
   function dayDiff(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5); }
   function ordMatch(o, q) { return !q || ordKey([o.name, o.vendor, o.cat, o.size, o.note, o.place, nameOf(o.reqBy)].join(' ')).indexOf(q) >= 0; }
   function ordOfKind() { return (S.orders || []).filter(function (o) { return (ORD_KINDS.indexOf(o.kind) < 0 ? '기타' : o.kind) === ordKind; }); }
@@ -1313,9 +1317,9 @@ var m = mem(id);
       (info.length ? '<div class="sub">' + info.join(' · ') + '</div>' : '') + (o.note ? '<div class="sub">' + esc(o.note) + '</div>' : '') +
       '<div class="sub">' + esc(who.join(' · ')) + '</div>' + (b ? '<div class="row" style="margin-top:6px;gap:6px">' + b + '</div>' : '') + '</li>';
   }
-  /* 품목별 보기: 같은 품목의 주문을 묶어 주문 횟수와 재주문 주기를 보여 준다 */
+  /* 품목별 보기: 같은 품목의 주문을 한 줄로 묶고, 누르면 상세 정보와 주문 내역이 펼쳐진다 */
   function ordItemsHtml(list, q) {
-    var today = nowCtx().date, g = {}, keys;
+    var today = nowCtx().date, g = {}, keys, uniq = function (a) { return a.filter(function (v, i) { return v && a.indexOf(v) === i; }); };
     list.forEach(function (o) {
       if (o.status === 'cancel') return;
       var k = ordItemKey(o), x = g[k] || (g[k] = { key: k, done: [], open: [], hit: false });
@@ -1329,27 +1333,49 @@ var m = mem(id);
       x.n = x.dates.length; x.last = x.n ? x.dates[x.n - 1] : '';
       x.avg = x.n >= 2 ? Math.round(dayDiff(x.dates[0], x.last) / (x.n - 1)) : 0;
       x.since = x.last ? dayDiff(x.last, today) : 0;
-      x.rep = x.done.concat(x.open).sort(function (a, b) { return (a.orderDate || a.reqDate) < (b.orderDate || b.reqDate) ? 1 : -1; })[0];
+      x.all = x.done.concat(x.open).sort(function (a, b) { return (a.orderDate || a.reqDate) < (b.orderDate || b.reqDate) ? 1 : -1; });
+      x.rep = x.all[0]; x.cat = ordCat(x.rep.name);
     });
+    var chips = '';
+    if (ordKind === '소모품') {
+      var cnt = {}; keys.forEach(function (k) { cnt[g[k].cat] = (cnt[g[k].cat] || 0) + 1; });
+      var names = ORD_CATS.map(function (c) { return c[0]; }).concat(['기타']).filter(function (c) { return cnt[c]; });
+      if (ordCatF && !cnt[ordCatF]) ordCatF = '';
+      chips = '<div class="row" style="gap:6px;margin-bottom:8px"><button class="btn sm' + (ordCatF ? '' : ' pri') + '" data-a="ordCat" data-c="">전체 ' + keys.length + '</button>' + names.map(function (c) {
+        return '<button class="btn sm' + (ordCatF === c ? ' pri' : '') + '" data-a="ordCat" data-c="' + c + '">' + c + ' ' + cnt[c] + '</button>';
+      }).join('') + '</div>';
+      if (ordCatF) keys = keys.filter(function (k) { return g[k].cat === ordCatF; });
+    }
     keys.sort(function (a, b) {
       var x = g[a], y = g[b];
       if (ordSort === 'count' && x.n !== y.n) return y.n - x.n;
       if (ordSort === 'name') return x.rep.name.toLowerCase() < y.rep.name.toLowerCase() ? -1 : 1;
       return x.last < y.last ? 1 : x.last > y.last ? -1 : 0;
     });
-    if (!keys.length) return '<div class="empty">' + (list.length ? '조건에 맞는 품목이 없습니다.' : '아직 주문한 품목이 없습니다.') + '</div>';
-    return '<div class="sub" style="margin-bottom:6px">품목 ' + keys.length + '종' + (keys.length > 300 ? ' (300종까지 표시, 검색으로 좁혀 보세요)' : '') + '</div><ul class="list">' + keys.slice(0, 300).map(function (k) {
-      var x = g[k], o = x.rep, due = x.n >= 3 && x.avg >= 14 && x.since > x.avg, open = ordOpen === k;
-      var line = x.n ? ['주문 ' + x.n + '회' + (x.n > 1 ? ' (재주문 ' + (x.n - 1) + '회)' : ''), '최근 ' + x.last, x.n > 1 ? '평균 주기 약 ' + x.avg + '일' : '', '마지막 주문 후 ' + x.since + '일'].filter(Boolean).join(' · ') : '아직 주문 전';
-      return '<li style="display:block"><div class="row" style="gap:6px"><b>' + esc(o.name) + '</b>' +
-        (x.open.length ? '<span class="chip late">요청 중</span>' : '') + (due ? '<span class="chip duty">재주문 시기 지남</span>' : '') + '</div>' +
-        (ordSpec(o) ? '<div class="sub">' + ordSpec(o) + (o.price ? ' · ' + won(o.price) : '') + '</div>' : '') +
-        '<div class="sub">' + line + '</div>' +
-        '<div class="row" style="margin-top:6px;gap:6px">' + (mem(me) ? '<button class="btn sm" data-a="ordRe" data-id="' + o.id + '">재주문 요청</button>' : '') +
-        '<button class="btn sm" data-a="ordOpen" data-k="' + esc(k) + '">' + (open ? '내역 닫기' : '주문 내역 ' + x.done.length + '건') + '</button></div>' +
-        (open ? '<div class="scroll" style="margin-top:6px"><table><tr><th>주문일</th><th>수량</th><th class="num">단가</th><th>용량</th></tr>' + x.done.slice().sort(function (a, b) { return a.orderDate < b.orderDate ? 1 : -1; }).map(function (r) {
-          return '<tr><td>' + esc(r.orderDate || r.reqDate) + '</td><td>' + esc(r.qty) + '</td><td class="num">' + (r.price ? won(r.price) : '-') + '</td><td>' + esc(r.size) + '</td></tr>';
-        }).join('') + '</table></div>' : '') + '</li>';
+    if (!keys.length) return chips + '<div class="empty">' + (list.length ? '조건에 맞는 품목이 없습니다.' : '아직 주문한 품목이 없습니다.') + '</div>';
+    return chips + '<div class="sub" style="margin-bottom:6px">품목 ' + keys.length + '종 · 품목을 누르면 상세 정보가 나옵니다' + (keys.length > 300 ? ' (300종까지 표시)' : '') + '</div><ul class="list">' + keys.slice(0, 300).map(function (k) {
+      var x = g[k], o = x.rep, due = x.n >= 3 && x.avg >= 14 && x.since > x.avg && x.since <= x.avg * 3, open = ordOpen === k;
+      var h = '<li style="display:block"><div class="row" data-a="ordOpen" data-k="' + esc(k) + '" style="gap:6px;cursor:pointer;flex-wrap:nowrap">' +
+        '<span class="grow" style="min-width:0">' + (open ? '<b>' + esc(o.name) + '</b>' : esc(o.name)) +
+        (x.open.length ? ' <span class="chip late">요청 중</span>' : '') + (due ? ' <span class="chip duty">재주문 시기</span>' : '') + '</span>' +
+        '<span class="sub" style="white-space:nowrap">' + (x.n ? x.n + '회 · ' + x.last.slice(2, 7).replace('-', '.') : '주문 전') + ' ' + (open ? '▲' : '▼') + '</span></div>';
+      if (!open) return h + '</li>';
+      var cats = uniq(x.all.map(function (r) { return r.cat; })), sizes = uniq(x.all.map(function (r) { return r.size; })), priced = x.all.filter(function (r) { return r.price; })[0];
+      var info = [['회사', esc(o.vendor) || '-'], ['Cat. No.', cats.slice(0, 6).map(esc).join(', ') || '-'], ['용량·규격', sizes.slice(0, 6).map(esc).join(', ') || '-'],
+        ['최근 단가', priced ? won(priced.price) + ' <span class="sub">(' + (priced.orderDate || priced.reqDate) + ')</span>' : '-'],
+        ['주문 횟수', x.n ? x.n + '회' + (x.n > 1 ? ' (재주문 ' + (x.n - 1) + '회)' : '') : '아직 주문 전'],
+        ['주문 기간', x.n ? x.dates[0] + (x.n > 1 ? ' ~ ' + x.last : '') : '-'],
+        ['재주문 주기', x.n > 1 ? '평균 약 ' + x.avg + '일 · 마지막 주문 후 ' + x.since + '일' : x.n ? '마지막 주문 후 ' + x.since + '일' : '-']];
+      var place = uniq(x.all.map(function (r) { return r.place; }))[0];
+      if (place) info.push(['보관 위치', esc(place)]);
+      h += '<div style="background:var(--bg);border-radius:8px;padding:8px 10px;margin-top:6px"><table style="width:auto">' + info.map(function (r) {
+        return '<tr><td class="sub" style="padding:2px 12px 2px 0;white-space:nowrap">' + r[0] + '</td><td style="padding:2px 0">' + r[1] + '</td></tr>';
+      }).join('') + '</table>' +
+        (mem(me) ? '<div class="row" style="margin-top:8px"><button class="btn sm pri" data-a="ordRe" data-id="' + o.id + '">재주문 요청</button></div>' : '') +
+        '<div class="sub" style="margin-top:8px">주문 내역 ' + x.all.length + '건</div><div class="scroll" style="margin-top:4px;max-height:260px;overflow:auto"><table><tr><th>주문일</th><th>수량</th><th class="num">단가</th><th>Cat. No.</th><th>용량</th><th>주문 당시 품명·메모</th></tr>' + x.all.map(function (r) {
+          return '<tr><td style="white-space:nowrap">' + esc(r.orderDate || r.reqDate) + (r.status === 'req' ? ' <span class="chip late">요청</span>' : r.status === 'ordered' ? ' <span class="chip duty">주문완료</span>' : '') + '</td><td>' + esc(r.qty) + '</td><td class="num">' + (r.price ? won(r.price) : '-') + '</td><td>' + esc(r.cat) + '</td><td>' + esc(r.size) + '</td><td class="sub">' + esc(r.note) + '</td></tr>';
+        }).join('') + '</table></div></div>';
+      return h + '</li>';
     }).join('') + '</ul>';
   }
   function ordListHtml() {
@@ -1381,7 +1407,7 @@ var m = mem(id);
       '<label class="f grow">구매 링크<input id="ord-l" placeholder="https://… (선택)" style="width:100%"></label></div>' +
       '<div class="row" style="margin-top:6px"><label class="f grow">메모<input id="ord-m" placeholder="용도, 급한 정도 등" style="width:100%"></label>' +
       '<button class="btn pri" data-a="addOrder" style="align-self:flex-end">요청</button></div>' +
-      '<div class="sub" style="margin-top:6px">아래 품목별 목록에서 "재주문 요청"을 누르면 이전 주문 내용 그대로 요청됩니다. 이름이 같아도 회사가 다르면 다른 품목으로 셉니다.</div></details>';
+      '<div class="sub" style="margin-top:6px">아래 품목별 목록에서 "재주문 요청"을 누르면 이전 주문 내용 그대로 요청됩니다. 회사와 품목 이름이 같으면 같은 품목으로 묶이고, 이름이 같아도 회사가 다르면 따로 셉니다.</div></details>';
     h += '<div class="card"><h2>' + ordKind + '<small>주문 ' + list.length + '건</small></h2>' +
       '<div class="row" style="gap:6px;margin-bottom:8px">' + btns([['open', '진행 중 ' + (n('req') + n('ordered'))], ['item', '품목별'], ['list', '전체 내역']], ordView, 'ordView', 'v') + '</div>' +
       '<input id="ord-q" value="' + esc(ordQ) + '" placeholder="검색: 품목 이름, 회사, Cat. No., 보관 위치, 요청자" style="width:100%">' +
@@ -1666,7 +1692,8 @@ var m = mem(id);
       var dup = (S.orders || []).filter(function (x) { return ordItemKey(x) === ordItemKey(o) && (x.status === 'req' || x.status === 'ordered'); })[0];
       if (dup) ask('이 품목은 이미 "' + ORD_ST[dup.status] + '" 상태입니다. 그래도 요청할까요?', go); else go();
     },
-    ordKind: function (d) { ordKind = d.k; ordOpen = ''; render(); },
+    ordKind: function (d) { ordKind = d.k; ordOpen = ''; ordCatF = ''; render(); },
+    ordCat: function (d) { ordCatF = d.c; render(); },
     ordView: function (d) { ordView = d.v; render(); },
     ordSort: function (d) { ordSort = d.s; render(); },
     ordOpen: function (d) { ordOpen = ordOpen === d.k ? '' : d.k; render(); },
